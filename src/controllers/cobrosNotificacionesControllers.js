@@ -4,7 +4,8 @@
 const pool = require("../db");
 const { emailValido, normalizarEmail } = require("../utils/validaciones");
 const { aplicarRecargos } = require("../utils/cobrosCore");
-const { enviarCorreo, modo } = require("../services/mailer");
+const { enviarCorreo, modo, modoAsync } = require("../services/mailer");
+const { obtenerConfigGeneral } = require("../utils/parametrosCore");
 
 const HORAS_ENTRE_AVISOS = 24;
 const DIAS_POR_VENCER = 7;
@@ -126,7 +127,8 @@ async function enviarRecordatorio(req, res) {
     try {
         const r = await notificarEstudiante(estudiante_id, { forzar: forzar === true, usuario: req.user.id });
         const http = r.ok ? 200 : r.tipo === "NO_EXISTE" ? 404 : r.tipo === "ERROR" ? 502 : r.tipo === "RECIENTE" ? 409 : 400;
-        res.status(http).json({ ...(r.ok ? { message: r.mensaje } : { error: r.mensaje }), ...r, modo: modo() });
+        const m = await modoAsync();
+        res.status(http).json({ ...(r.ok ? { message: r.mensaje } : { error: r.mensaje }), ...r, modo: m });
     } catch (error) {
         console.error("🔴 enviarRecordatorio:", error);
         res.status(500).json({ error: "Error interno del servidor." });
@@ -154,7 +156,8 @@ async function enviarRecordatorioMasivo(req, res) {
             else if (x.tipo === "SIN_EMAIL") resumen.sin_email++;
             else if (x.tipo === "ERROR") resumen.errores++;
         }
-        res.json({ message: "Proceso terminado.", modo: modo(), ...resumen });
+        const m = await modoAsync();
+        res.json({ message: "Proceso terminado.", modo: m, ...resumen });
     } catch (error) {
         console.error("🔴 enviarRecordatorioMasivo:", error);
         res.status(500).json({ error: "Error interno del servidor." });
@@ -171,11 +174,43 @@ async function listarNotificaciones(req, res) {
               WHERE ($1::text IS NULL OR n.estudiante_id::text = $1::text)
               ORDER BY n.enviado_en DESC LIMIT 100`, [est]
         );
-        res.json({ modo: modo(), notificaciones: r.rows });
+        const m = await modoAsync();
+        res.json({ modo: m, notificaciones: r.rows });
     } catch (error) {
         console.error("🔴 listarNotificaciones:", error);
         res.status(500).json({ error: "Error interno del servidor." });
     }
 }
 
-module.exports = { enviarRecordatorio, enviarRecordatorioMasivo, listarNotificaciones, armarCorreo };
+// Job automático: notifica a estudiantes con mora cuando NOTIFICAR_MORA_AUTO está activo
+async function notificarMorososAutomatico() {
+    try {
+        const activo = await obtenerConfigGeneral("NOTIFICAR_MORA_AUTO", "true");
+        if (String(activo).toLowerCase() !== "true") return { total: 0 };
+
+        const r = await pool.query(
+            `SELECT DISTINCT estudiante_id FROM public.cobros_obligaciones
+              WHERE estado <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
+              LIMIT $1`,
+            [MAX_MASIVO]
+        );
+        let notificados = 0;
+        for (const row of r.rows) {
+            const x = await notificarEstudiante(row.estudiante_id, { forzar: false, usuario: "SISTEMA_AUTO" });
+            if (x.ok) notificados++;
+        }
+        return { total: r.rows.length, notificados };
+    } catch (e) {
+        console.warn("⚠️ notificarMorososAutomatico:", e.message);
+        return { total: 0, notificados: 0 };
+    }
+}
+
+module.exports = {
+    enviarRecordatorio,
+    enviarRecordatorioMasivo,
+    listarNotificaciones,
+    armarCorreo,
+    notificarEstudiante,
+    notificarMorososAutomatico
+};

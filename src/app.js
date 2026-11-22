@@ -15,10 +15,20 @@ app.use(cors());
 // en el frontend para llegar a esta URL, pero el archivo en sí no exige token
 // porque <img>/<a> del navegador no pueden enviar Authorization header.
 app.use("/uploads", express.static(path.join(__dirname, "..", "uploads"), {
-  setHeaders: (res) => {
-    // Archivos subidos por usuarios: nunca deben interpretarse como página ni ejecutar scripts
+  setHeaders: (res, filePath) => {
+    // Archivos subidos por usuarios: nunca deben interpretarse como página HTML ni ejecutar scripts
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox");
+    if (String(filePath).toLowerCase().endsWith(".pdf")) {
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; img-src 'self' data:; object-src 'self'; frame-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+      );
+    } else {
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+      );
+    }
   }
 }));
 
@@ -33,6 +43,7 @@ app.use("/api/insumos", require("./routes/insumosRoutes"));
 app.use("/api/horarios", require("./routes/horariosRoutes"));
 app.use("/api/titulaciones", require("./routes/titulacionesRoutes"));
 app.use("/api/reportes", require("./routes/reportesRoutes"));
+app.use("/api/parametros", require("./routes/parametrosRoutes"));
 
 app.get("/api/admin", verifyToken, authorizeRoles(1), (req, res) => {
   res.json({ message: "Bienvenido, Admin!" });
@@ -53,15 +64,33 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Ocurrió un error interno en el servidor." });
 });
 
-const PORT = 3000;
+const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Servidor corriendo en puerto ${PORT}`));
 
-// Recargos por mora: al arrancar y luego cada 6 horas (idempotente; si está desactivado no hace nada).
+// Aplicar migraciones idempotentes de esquema y controles al iniciar
+const fs = require("fs");
+const pool = require("./db");
+const correrMigracionInicial = async () => {
+  try {
+    const sqlPath = path.join(__dirname, "..", "sql", "migracion_controles_2026-10-20.sql");
+    if (fs.existsSync(sqlPath)) {
+      const sql = fs.readFileSync(sqlPath, "utf8");
+      await pool.query(sql);
+    }
+  } catch (e) {
+    console.warn("⚠️ Migración inicial:", e.message);
+  }
+};
+correrMigracionInicial();
+
+// Recargos por mora y notificaciones automáticas: al arrancar y luego cada 6 horas.
 const { aplicarRecargos } = require("./utils/cobrosCore");
+const { notificarMorososAutomatico } = require("./controllers/cobrosNotificacionesControllers");
 const correrRecargos = async () => {
   try {
     const r = await aplicarRecargos();
     if (r.cuotas > 0) console.log(`💲 Recargos aplicados: ${r.cuotas} cuota(s), $${r.total.toFixed(2)}`);
+    await notificarMorososAutomatico();
   } catch (e) {
     if (e.code !== "42P01" && e.code !== "42703") console.error("⚠️ Job de recargos:", e.message);
   }

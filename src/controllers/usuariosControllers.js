@@ -63,13 +63,13 @@ async function crearUsuario(req, res) {
             const partes = nombre_completo.trim().split(/\s+/);
             const nombre = partes[0];
             const apellido = partes.slice(1).join(" ") || " ";
-            const codigoEstudiante = `EST-${Date.now().toString().slice(-5)}${Math.floor(Math.random() * 90 + 10)}`;
+            const codigoEstudiante = `EST-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 90 + 10)}`;
 
             await client.query(
                 `INSERT INTO public.estudiantes
                     (estudiante_id, usuario_id, nombre, apellido, email, titulacion_id, fecha_ingreso, codigo_estudiante, cedula)
-                 VALUES ($1, $1, $2, $3, $4, $5, NOW(), $6, $1)`,
-                [usuario_id, nombre, apellido, email, titulacion_id, codigoEstudiante]
+                 VALUES ($1, $2, $3, $4, $5, $6, NOW(), $7, $8)`,
+                [usuario_id, usuario_id, nombre, apellido, email, titulacion_id, codigoEstudiante, usuario_id]
             );
 
             mensajeExtra = ` Se generó también su ficha de estudiante (código ${codigoEstudiante}).`;
@@ -202,9 +202,17 @@ async function actualizarUsuario(req, res) {
             );
         }
 
-        // Mantener sincronizado el correo de la ficha de estudiante
+        // Mantener sincronizados el correo, nombre y apellido de la ficha de estudiante
         if (Number(rol_id) === 3) {
-            await pool.query(`UPDATE public.estudiantes SET email = $1 WHERE estudiante_id = $2`, [email, id]);
+            const partes = nombre_completo.trim().split(/\s+/);
+            const nombreEst = partes[0];
+            const apellidoEst = partes.slice(1).join(" ") || " ";
+            await pool.query(
+                `UPDATE public.estudiantes
+                 SET email = $1, nombre = $2, apellido = $3
+                 WHERE estudiante_id = $4`,
+                [email, nombreEst, apellidoEst, id]
+            );
         }
 
         res.json({ message: "Usuario actualizado correctamente.", usuario: result.rows[0] });
@@ -275,20 +283,20 @@ async function obtenerMiPerfil(req, res) {
         if (usuario.rol_id === 2) {
             const [grupos, estudiantes, recetas, asignaturas] = await Promise.all([
                 pool.query(
-                    `SELECT COUNT(*)::int AS total
+                    `SELECT COUNT(DISTINCT COALESCE(grupo_codigo, horario_id:: text)):: int AS total
                      FROM public.horarios_clase
                      WHERE docente_id = $1`,
                     [req.user.id]
                 ),
                 pool.query(
-                    `SELECT COUNT(DISTINCT m.estudiante_id)::int AS total
+                    `SELECT COUNT(DISTINCT m.estudiante_id):: int AS total
                      FROM public.matriculas_horario m
                      JOIN public.horarios_clase h ON m.horario_id = h.horario_id
                      WHERE h.docente_id = $1`,
                     [req.user.id]
                 ),
                 pool.query(
-                    `SELECT COUNT(*)::int AS total
+                    `SELECT COUNT(*):: int AS total
                      FROM public.recetas
                      WHERE usuario_creador_id = $1`,
                     [req.user.id]

@@ -3,6 +3,7 @@ const pool = require("../db");
 const XLSX = require("xlsx");
 const { aCentavos, enteroPositivo, fechaISOValida, hoyISO } = require("../utils/validaciones");
 const { aplicarRecargos, aplicarRecargosSiToca, estadoRealSql } = require("../utils/cobrosCore");
+const { obtenerValoresCategoria } = require("../utils/parametrosCore");
 
 // Tope razonable de una obligación individual (USD). Evita montos absurdos por error de digitación.
 const MONTO_MAXIMO_OBLIGACION = 10000;
@@ -53,20 +54,34 @@ async function crearObligacion(req, res) {
 
     try {
         const est = await pool.query(
-            `SELECT 1 FROM public.estudiantes WHERE estudiante_id = $1`, [String(estudiante_id)]
+            `SELECT e.estudiante_id, t.nombre_titulacion, COALESCE(t.duracion_meses, 12) AS duracion_meses
+               FROM public.estudiantes e
+               LEFT JOIN public.titulaciones t ON t.titulacion_id = e.titulacion_id
+              WHERE e.estudiante_id = $1`,
+            [String(estudiante_id)]
         );
         if (est.rows.length === 0) {
             return res.status(404).json({ error: "El estudiante no existe." });
         }
 
+        const duracionMax = Math.max(1, Number(est.rows[0].duracion_meses) || 12);
+        const dMax = new Date();
+        dMax.setMonth(dMax.getMonth() + duracionMax);
+        const fechaMaximaISO = fechaISOValida(dMax);
+        if (fechaMaximaISO && fecha > fechaMaximaISO) {
+            return res.status(400).json({
+                error: `La fecha de vencimiento no puede diferirse más allá de la duración de "${est.rows[0].nombre_titulacion || "su titulación"}" (${duracionMax} meses, máx. ${fechaMaximaISO}).`
+            });
+        }
+
         if (concepto) {
             const dup = await pool.query(
                 `SELECT 1 FROM public.cobros_obligaciones
-                 WHERE estudiante_id = $1 AND LOWER(concepto) = LOWER($2)`,
+                 WHERE estudiante_id = $1 AND LOWER(concepto) = LOWER($2) AND estado <> 'PAGADO'`,
                 [String(estudiante_id), concepto]
             );
             if (dup.rows.length > 0) {
-                return res.status(409).json({ error: `El estudiante ya tiene una obligación con el concepto "${concepto}".` });
+                return res.status(409).json({ error: `El estudiante ya tiene una obligación pendiente con el concepto "${concepto}".` });
             }
         }
 
@@ -133,7 +148,7 @@ async function registrarPago(req, res) {
             error: `monto_pago debe ser mayor a 0, con máximo 2 decimales y no superar $${MONTO_MAXIMO_OBLIGACION}.`
         });
     }
-    const metodosValidos = ["EFECTIVO", "TRANSFERENCIA", "DEUNA", "OTRO"];
+    const metodosValidos = await obtenerValoresCategoria("METODO_PAGO", ["EFECTIVO", "TRANSFERENCIA", "DEUNA", "OTRO"]);
     if (metodo_pago && !metodosValidos.includes(metodo_pago)) {
         return res.status(400).json({ error: `metodo_pago debe ser uno de: ${metodosValidos.join(", ")}.` });
     }
@@ -450,7 +465,7 @@ async function subirComprobante(req, res) {
         if (obligacion.rows.length === 0) {
             return (descartarArchivo(), res.status(404)).json({ error: "Obligación no encontrada." });
         }
-        if (Number(obligacion.rows[0].estudiante_id) !== Number(req.user.id)) {
+        if (String(obligacion.rows[0].estudiante_id) !== String(req.user.id)) {
             return (descartarArchivo(), res.status(403)).json({ error: "No puedes subir un comprobante para una obligación que no es tuya." });
         }
         if (obligacion.rows[0].estado === "PAGADO") {

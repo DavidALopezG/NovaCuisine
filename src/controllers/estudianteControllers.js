@@ -1,5 +1,6 @@
 const pool = require("../db");
-const { normalizarEmail, emailValido, cedulaEcuatorianaValida } = require("../utils/validaciones");
+const bcrypt = require("bcrypt");
+const { normalizarEmail, emailValido, cedulaEcuatorianaValida, contrasenaValida } = require("../utils/validaciones");
 
 /** Verifica formato de email/cédula y que la titulación exista. Devuelve mensaje de error o null. */
 async function validarDatosEstudiante({ email, cedula, titulacion_id, nombre, apellido }) {
@@ -30,15 +31,21 @@ function calcularEdad(fechaNacimiento) {
     return edad;
 }
 
-// 1. Crear Estudiante
+// 1. Crear Estudiante (si el usuario no existe aún en public.usuarios, lo crea automáticamente en la misma transacción)
 async function crearEstudiante(req, res) {
-    const { usuario_id, codigo_estudiante, nombre, apellido, titulacion_id, cedula, fecha_nacimiento } = req.body;
+    const { usuario_id, codigo_estudiante, nombre, apellido, titulacion_id, cedula, fecha_nacimiento, contrasena } = req.body;
     const email = normalizarEmail(req.body.email);
+    const usuarioIdFinal = String(usuario_id || cedula || "").trim();
 
-    // usuario_id es obligatorio: todo estudiante debe estar vinculado a un usuario
-    if (!usuario_id || !nombre || !apellido || !email) {
+    if (!usuarioIdFinal || !nombre || !apellido || !email) {
         return res.status(400).json({
-            error: "usuario_id, nombre, apellido y email son obligatorios. Usa el módulo de Usuarios para crear estudiantes."
+            error: "La cédula, nombre, apellido y correo electrónico son obligatorios."
+        });
+    }
+
+    if (contrasena && String(contrasena).trim() !== "" && !contrasenaValida(contrasena)) {
+        return res.status(400).json({
+            error: "La contraseña debe tener mínimo 8 caracteres, con letras y números."
         });
     }
 
@@ -54,47 +61,75 @@ async function crearEstudiante(req, res) {
         }
     }
 
+    const client = await pool.connect();
     try {
-        const errorDatos = await validarDatosEstudiante({ email, cedula: cedula || usuario_id, titulacion_id, nombre, apellido });
+        const errorDatos = await validarDatosEstudiante({ email, cedula: cedula || usuarioIdFinal, titulacion_id, nombre, apellido });
         if (errorDatos) {
             return res.status(400).json({ error: errorDatos });
         }
 
-        const codigo = codigo_estudiante || `EST-${Date.now().toString().slice(-5)}`;
+        const codigo = (codigo_estudiante && String(codigo_estudiante).trim())
+            ? String(codigo_estudiante).trim()
+            : `EST-${Date.now().toString().slice(-4)}${Math.floor(Math.random() * 90 + 10)}`;
 
-        // Por convención del sistema, usuario_id/estudiante_id YA ES la cédula
-        // (el usuario se registra usando su cédula como identificador). Si no
-        // se envía cedula explícita, se usa ese mismo valor por defecto.
-        const cedulaFinal = cedula || String(usuario_id);
+        const cedulaFinal = String(cedula || usuarioIdFinal).trim();
+        const nombreCompleto = `${String(nombre).trim()} ${String(apellido).trim()}`.trim();
 
-        const result = await pool.query(
+        await client.query("BEGIN");
+
+        // Verificar si el usuario ya existe en public.usuarios; si no, crearlo con rol Estudiante (3)
+        const userCheck = await client.query(
+            `SELECT usuario_id FROM public.usuarios WHERE usuario_id = $1`,
+            [usuarioIdFinal]
+        );
+        if (userCheck.rows.length === 0) {
+            const passInicial = (contrasena && String(contrasena).trim() !== "")
+                ? String(contrasena).trim()
+                : `Nova${cedulaFinal}`;
+            const contrasenaHash = await bcrypt.hash(passInicial, 10);
+            await client.query(
+                `INSERT INTO public.usuarios (usuario_id, nombre_completo, email, contrasena_hash, rol_id, activo)
+                 VALUES ($1, $2, $3, $4, 3, true)`,
+                [usuarioIdFinal, nombreCompleto, email, contrasenaHash]
+            );
+        }
+
+        const result = await client.query(
             `INSERT INTO public.estudiantes
             (estudiante_id, usuario_id, codigo_estudiante, nombre, apellido, email, titulacion_id, cedula, fecha_nacimiento, fecha_ingreso)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NOW())
              RETURNING *`,
-            [usuario_id, usuario_id, codigo, String(nombre).trim(), String(apellido).trim(), email, titulacion_id, cedulaFinal, fecha_nacimiento || null]
+            [usuarioIdFinal, usuarioIdFinal, codigo, String(nombre).trim(), String(apellido).trim(), email, titulacion_id, cedulaFinal, fecha_nacimiento || null]
         );
 
+        await client.query("COMMIT");
+
         res.status(201).json({
-            message: "Estudiante creado correctamente.",
+            message: "Estudiante y credenciales de acceso registrados correctamente.",
             estudiante: result.rows[0]
         });
 
     } catch (error) {
+        await client.query("ROLLBACK");
         if (error.code === "23505") {
             if (error.detail && error.detail.toLowerCase().includes("email")) {
-                return res.status(409).json({ error: "Ya existe un estudiante con ese correo electrónico." });
+                return res.status(409).json({ error: "Ya existe un estudiante o usuario con ese correo electrónico." });
             }
             if (error.detail && error.detail.toLowerCase().includes("cedula")) {
                 return res.status(409).json({ error: "Ya existe un estudiante con esa cédula." });
             }
-            return res.status(409).json({ error: "Ya existe un estudiante con esa cédula / ID." });
+            if (error.detail && error.detail.toLowerCase().includes("codigo")) {
+                return res.status(409).json({ error: "El código de estudiante ya está en uso." });
+            }
+            return res.status(409).json({ error: "Ya existe un estudiante registrado con esa cédula / ID." });
         }
         if (error.code === "23503") {
-            return res.status(400).json({ error: "El usuario_id no existe en la tabla de usuarios." });
+            return res.status(400).json({ error: "Error de referencia con el usuario o titulación." });
         }
         console.error("🔴 Error al crear estudiante:", error);
         res.status(500).json({ error: "Error interno al crear estudiante." });
+    } finally {
+        client.release();
     }
 }
 
@@ -104,7 +139,7 @@ async function obtenerEstudiantes(req, res) {
     try {
         const result = await pool.query(
             `SELECT e.estudiante_id, e.codigo_estudiante, e.nombre, e.apellido, e.email, e.titulacion_id,
-                    e.cedula, e.fecha_nacimiento, e.foto_ruta,
+                    e.cedula, e.fecha_nacimiento, e.fecha_ingreso, e.foto_ruta,
                     COALESCE((
                         SELECT SUM(co.monto_total - co.monto_pagado)
                         FROM public.cobros_obligaciones co
@@ -196,6 +231,15 @@ async function actualizarEstudiante(req, res) {
 
         if (result.rows.length === 0)
             return res.status(404).json({ error: "Estudiante no encontrado." });
+
+        // Sincronizar nombre_completo y correo con public.usuarios
+        const nombreCompleto = `${String(nombre).trim()} ${String(apellido).trim()}`.trim();
+        await pool.query(
+            `UPDATE public.usuarios
+             SET nombre_completo = $1, email = $2
+             WHERE usuario_id = $3`,
+            [nombreCompleto, email, id]
+        );
 
         res.json({
             message: "Estudiante actualizado correctamente.",

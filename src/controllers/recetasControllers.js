@@ -237,6 +237,7 @@ async function obtenerRecetas(req, res) {
     const result = await pool.query(
       `SELECT
           r.receta_id, r.nombre, r.porciones, r.tiempo_prep_min, r.fecha_creacion,
+          r.usuario_creador_id,
           a.asignatura_id, a.nombre_asignatura, a.titulacion_id,
           u.nombre_completo AS autor,
           v.version_id, v.numero_version, v.estado AS estado_version,

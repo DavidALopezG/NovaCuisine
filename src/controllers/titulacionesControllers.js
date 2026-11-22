@@ -1,16 +1,15 @@
 // src/controllers/titulacionesControllers.js
 const pool = require("../db");
+const { obtenerValoresCategoria, obtenerNivelesAcademicos } = require("../utils/parametrosCore");
 
-/** Valida nombre y duración. Devuelve { error } o { nombre, tipo, duracion }. */
-const TIPOS_VALIDOS = ["Titulación", "Certificación"];
-
-function validarTitulacion({ nombre_titulacion, tipo, duracion_meses }) {
+async function validarTitulacion({ nombre_titulacion, tipo, duracion_meses }) {
     const nombre = String(nombre_titulacion || "").trim();
     if (nombre.length < 3 || nombre.length > 120) {
         return { error: "El nombre de la titulación debe tener entre 3 y 120 caracteres." };
     }
-    if (!tipo || !TIPOS_VALIDOS.includes(tipo)) {
-        return { error: `tipo debe ser uno de: ${TIPOS_VALIDOS.join(", ")}.` };
+    const tiposValidos = await obtenerValoresCategoria("TIPO_TITULACION", ["Titulación", "Certificación"]);
+    if (!tipo || !tiposValidos.includes(tipo)) {
+        return { error: `El tipo debe ser uno de: ${tiposValidos.join(", ")}.` };
     }
     let duracion = null;
     if (duracion_meses !== null && duracion_meses !== undefined && duracion_meses !== "") {
@@ -25,9 +24,10 @@ function validarTitulacion({ nombre_titulacion, tipo, duracion_meses }) {
 async function obtenerTitulaciones(req, res) {
     try {
         const result = await pool.query(
-            `SELECT titulacion_id, nombre_titulacion, tipo, duracion_meses
-             FROM public.titulaciones
-             ORDER BY nombre_titulacion ASC`
+            `SELECT t.titulacion_id, t.nombre_titulacion, t.tipo, t.duracion_meses,
+                    (SELECT COUNT(*)::int FROM public.asignaturas a WHERE a.titulacion_id = t.titulacion_id) AS total_asignaturas
+             FROM public.titulaciones t
+             ORDER BY t.nombre_titulacion ASC`
         );
         res.json(result.rows);
     } catch (error) {
@@ -37,37 +37,91 @@ async function obtenerTitulaciones(req, res) {
 }
 
 async function crearTitulacion(req, res) {
-    const v = validarTitulacion(req.body);
+    const v = await validarTitulacion(req.body);
     if (v.error) {
         return res.status(400).json({ error: v.error });
     }
 
+    const asignaturasIniciales = Array.isArray(req.body?.asignaturas) ? req.body.asignaturas : [];
+
+    const client = await pool.connect();
     try {
-        const dup = await pool.query(
+        await client.query("BEGIN");
+
+        const dup = await client.query(
             `SELECT 1 FROM public.titulaciones WHERE LOWER(TRIM(nombre_titulacion)) = LOWER($1)`, [v.nombre]
         );
         if (dup.rows.length > 0) {
+            await client.query("ROLLBACK");
             return res.status(409).json({ error: "Esa titulación ya existe." });
         }
 
-        const result = await pool.query(
+        const result = await client.query(
             `INSERT INTO public.titulaciones (nombre_titulacion, tipo, duracion_meses)
              VALUES ($1, $2, $3) RETURNING *`,
             [v.nombre, v.tipo, v.duracion]
         );
-        res.status(201).json({ message: "Titulación creada.", titulacion: result.rows[0] });
+        const titulacionCreada = result.rows[0];
+        const asignaturasCreadas = [];
+
+        if (asignaturasIniciales.length > 0) {
+            await client.query(`
+                ALTER TABLE public.asignaturas ADD COLUMN IF NOT EXISTS nivel_orden INTEGER NOT NULL DEFAULT 1;
+                ALTER TABLE public.asignaturas ADD COLUMN IF NOT EXISTS prerrequisito_id INTEGER REFERENCES public.asignaturas(asignatura_id) ON DELETE SET NULL;
+            `);
+            const nivelesCat = await obtenerNivelesAcademicos();
+            const mapaNivelOrden = new Map(nivelesCat.map(n => [n.valor, Number(n.orden) || 1]));
+            const nombresVistos = new Set();
+
+            for (const item of asignaturasIniciales) {
+                const nomAsig = String(item?.nombre_asignatura || "").trim();
+                if (!nomAsig) continue;
+                if (nomAsig.length < 3 || nomAsig.length > 120) {
+                    await client.query("ROLLBACK");
+                    return res.status(400).json({ error: `La asignatura "${nomAsig}" debe tener entre 3 y 120 caracteres.` });
+                }
+                const claveNom = nomAsig.toLowerCase();
+                if (nombresVistos.has(claveNom)) {
+                    await client.query("ROLLBACK");
+                    return res.status(400).json({ error: `La asignatura "${nomAsig}" está repetida en el pensum.` });
+                }
+                nombresVistos.add(claveNom);
+
+                const nivelTexto = item?.nivel || (nivelesCat[0]?.valor || "Iniciación");
+                const nivelOrden = Number(item?.nivel_orden) || mapaNivelOrden.get(nivelTexto) || 1;
+
+                const insAsig = await client.query(
+                    `INSERT INTO public.asignaturas (nombre_asignatura, titulacion_id, nivel, nivel_orden, es_electiva)
+                     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+                    [nomAsig, titulacionCreada.titulacion_id, nivelTexto, nivelOrden, Boolean(item?.es_electiva)]
+                );
+                asignaturasCreadas.push(insAsig.rows[0]);
+            }
+        }
+
+        await client.query("COMMIT");
+        res.status(201).json({
+            message: asignaturasCreadas.length > 0
+                ? `Titulación creada junto con ${asignaturasCreadas.length} asignatura(s) en su malla.`
+                : "Titulación creada.",
+            titulacion: titulacionCreada,
+            asignaturas: asignaturasCreadas
+        });
     } catch (error) {
+        await client.query("ROLLBACK");
         if (error.code === "23505") {
-            return res.status(409).json({ error: "Esa titulación ya existe." });
+            return res.status(409).json({ error: "Esa titulación o alguna de sus asignaturas ya existe." });
         }
         console.error("🔴 Error al crear titulación:", error);
         res.status(500).json({ error: "Error interno al crear la titulación." });
+    } finally {
+        client.release();
     }
 }
 
 async function actualizarTitulacion(req, res) {
     const { id } = req.params;
-    const v = validarTitulacion(req.body);
+    const v = await validarTitulacion(req.body);
     if (v.error) {
         return res.status(400).json({ error: v.error });
     }

@@ -12,11 +12,20 @@ const {
     registrarAjuste
 } = require("../utils/cobrosCore");
 const { aplicarPago } = require("./cobrosControllers");
+const { obtenerValoresCategoria } = require("../utils/parametrosCore");
 
 const TIPOS_CUOTA = ["MATRICULA", "MENSUALIDAD", "OTRO"];
-const METODOS_PAGO = ["EFECTIVO", "TRANSFERENCIA", "DEUNA", "OTRO"];
 const MONTO_MAXIMO_CUOTA = 10000;
 const MAX_CUOTAS_PLAN = 36;
+
+/** Suma N meses a una fecha YYYY-MM-DD y devuelve YYYY-MM-DD. */
+function sumarMesesISO(fechaIso, meses) {
+    const [y, m, d] = fechaIso.split("-").map(Number);
+    const destino = new Date(Date.UTC(y, m - 1 + meses, 1));
+    const ultimoDia = new Date(Date.UTC(destino.getUTCFullYear(), destino.getUTCMonth() + 1, 0)).getUTCDate();
+    destino.setUTCDate(Math.min(d, ultimoDia));
+    return destino.toISOString().slice(0, 10);
+}
 
 const dinero = (centavos) => (centavos / 100).toFixed(2);
 
@@ -121,20 +130,55 @@ async function crearPlan(req, res) {
         cuotas.sort((a, b) => a.fecha.localeCompare(b.fecha) || (a.tipo === "MATRICULA" ? -1 : 0) - (b.tipo === "MATRICULA" ? -1 : 0));
 
         const resultado = await conTransaccion(async (client) => {
-            // Bloquea la fila del estudiante: dos planes simultáneos para la misma persona se serializan
+            // Bloquea la fila del estudiante y obtiene la duración máxima de su titulación
             const est = await client.query(
-                `SELECT nombre, apellido FROM public.estudiantes WHERE estudiante_id = $1 FOR UPDATE`,
+                `SELECT e.nombre, e.apellido, e.titulacion_id,
+                        t.nombre_titulacion, COALESCE(t.duracion_meses, 12) AS duracion_meses
+                   FROM public.estudiantes e
+                   LEFT JOIN public.titulaciones t ON t.titulacion_id = e.titulacion_id
+                  WHERE e.estudiante_id = $1 FOR UPDATE OF e`,
                 [estudiante_id]
             );
             if (est.rows.length === 0) throw falla(404, "El estudiante no existe.");
 
+            const duracionMaxMeses = Math.max(1, Math.min(MAX_CUOTAS_PLAN, Number(est.rows[0].duracion_meses) || 12));
+            const nombreTitulacion = est.rows[0].nombre_titulacion || "su titulación";
+
+            // Control estricto de diferido: las mensualidades del plan no pueden superar la duración de la titulación
+            const cuotasMensualidad = cuotas.filter(c => c.tipo === "MENSUALIDAD");
+            const mensualidadesNuevas = cuotasMensualidad.length;
+            const maxCuotasTotalesPermitidas = duracionMaxMeses + (matriculas > 0 ? 1 : 0);
+
+            if (mensualidadesNuevas > duracionMaxMeses || cuotas.length > maxCuotasTotalesPermitidas) {
+                throw falla(
+                    400,
+                    `No se puede diferir a ${mensualidadesNuevas || cuotas.length} meses: la titulación "${nombreTitulacion}" tiene una duración máxima de ${duracionMaxMeses} mes(es).`
+                );
+            }
+
+            // Control del horizonte de fechas de las mensualidades: no pueden diferirse más allá de duracion_meses desde la 1.ª mensualidad
+            if (cuotasMensualidad.length > 1) {
+                const fechaPrimeraMens = cuotasMensualidad[0].fecha;
+                const fechaTopePlan = sumarMesesISO(fechaPrimeraMens, duracionMaxMeses);
+                const ultimaFechaMens = cuotasMensualidad[cuotasMensualidad.length - 1].fecha;
+                if (ultimaFechaMens > fechaTopePlan) {
+                    throw falla(
+                        400,
+                        `Las fechas de las mensualidades exceden la duración de "${nombreTitulacion}" (${duracionMaxMeses} meses). La última mensualidad no puede vencer después del ${fechaTopePlan}.`
+                    );
+                }
+            }
+
+            // Solo bloquea conceptos duplicados si siguen PENDIENTES/PARCIALES/VENCIDOS (si ya fueron PAGADOS permite generar nueva orden/plan)
             const choque = await client.query(
                 `SELECT concepto FROM public.cobros_obligaciones
-                  WHERE estudiante_id = $1 AND LOWER(concepto) = ANY($2::text[])`,
+                  WHERE estudiante_id = $1
+                    AND estado <> 'PAGADO'
+                    AND LOWER(concepto) = ANY($2::text[])`,
                 [estudiante_id, cuotas.map(c => c.concepto.toLowerCase())]
             );
             if (choque.rows.length > 0) {
-                throw falla(409, `El estudiante ya tiene cuotas con estos conceptos: ${choque.rows.map(r => r.concepto).join(", ")}.`);
+                throw falla(409, `El estudiante ya tiene cuotas pendientes de pago con estos conceptos: ${choque.rows.map(r => r.concepto).join(", ")}.`);
             }
 
             const nombrePlan = nombre || `Plan de pagos desde ${cuotas[0].fecha}`;
@@ -290,8 +334,9 @@ async function registrarPagoAcumulado(req, res) {
         if (montoC === null) {
             throw falla(400, "monto debe ser mayor a 0 y tener máximo 2 decimales.");
         }
-        if (metodo_pago && !METODOS_PAGO.includes(metodo_pago)) {
-            throw falla(400, `metodo_pago debe ser uno de: ${METODOS_PAGO.join(", ")}.`);
+        const metodosPermitidos = await obtenerValoresCategoria("METODO_PAGO", ["EFECTIVO", "TRANSFERENCIA", "DEUNA", "OTRO"]);
+        if (metodo_pago && !metodosPermitidos.includes(metodo_pago)) {
+            throw falla(400, `metodo_pago debe ser uno de: ${metodosPermitidos.join(", ")}.`);
         }
         if (plan_id !== null && (!Number.isInteger(plan_id) || plan_id < 1)) {
             throw falla(400, "plan_id inválido.");
