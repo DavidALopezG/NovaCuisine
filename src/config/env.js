@@ -8,7 +8,7 @@ function requireEnv(name) {
   const valor = process.env[name];
   if (!valor) {
     console.error(
-      `🔴 Falta la variable de entorno "${name}". Defínela en tu archivo .env local ` +
+      `[ERROR] Falta la variable de entorno "${name}". Defínela en tu archivo .env local ` +
       `(revisa .env.example) — nunca subas el .env real a git.`
     );
     process.exit(1);

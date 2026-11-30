@@ -94,7 +94,7 @@ async function crearUsuario(req, res) {
             }
             return res.status(409).json({ error: "Ya existe un usuario registrado con esa cédula / ID." });
         }
-        console.error("🔴 Error al crear usuario:", error);
+        console.error("[ERROR] Error al crear usuario:", error);
         res.status(500).json({ error: "Error interno al crear el usuario." });
     } finally {
         client.release();
@@ -114,7 +114,7 @@ async function obtenerUsuarios(req, res) {
         res.json(result.rows);
 
     } catch (error) {
-        console.error("🔴 Error al obtener usuarios:", error);
+        console.error("[ERROR] Error al obtener usuarios:", error);
         res.status(500).json({ error: "Error al obtener usuarios." });
     }
 }
@@ -138,7 +138,7 @@ async function obtenerUsuarioPorId(req, res) {
         res.json(result.rows[0]);
 
     } catch (error) {
-        console.error("🔴 Error al obtener usuario:", error);
+        console.error("[ERROR] Error al obtener usuario:", error);
         res.status(500).json({ error: "Error al obtener usuario." });
     }
 }
@@ -169,14 +169,18 @@ async function actualizarUsuario(req, res) {
         return res.status(400).json({ error: "No puedes quitarte el rol de administrador ni desactivar tu propia cuenta." });
     }
 
+    const client = await pool.connect();
     try {
-        const actual = await pool.query(`SELECT rol_id FROM public.usuarios WHERE usuario_id = $1`, [id]);
+        await client.query("BEGIN");
+        const actual = await client.query(`SELECT rol_id FROM public.usuarios WHERE usuario_id = $1 FOR UPDATE`, [id]);
         if (actual.rows.length === 0) {
+            await client.query("ROLLBACK");
             return res.status(404).json({ error: "Usuario no encontrado." });
         }
         // Cambiar el rol de/hacia estudiante dejaría la ficha de estudiantes desincronizada
         if (Number(actual.rows[0].rol_id) !== Number(rol_id) &&
             (Number(actual.rows[0].rol_id) === 3 || Number(rol_id) === 3)) {
+            await client.query("ROLLBACK");
             return res.status(400).json({
                 error: "No se puede cambiar el rol hacia/desde Estudiante. Crea un usuario nuevo con el rol correcto."
             });
@@ -185,7 +189,7 @@ async function actualizarUsuario(req, res) {
         let result;
         if (contrasena && contrasena.trim() !== "") {
             const contrasenaHash = await bcrypt.hash(contrasena, 10);
-            result = await pool.query(
+            result = await client.query(
                 `UPDATE public.usuarios
                  SET nombre_completo = $1, email = $2, rol_id = $3, activo = $4, contrasena_hash = $5
                  WHERE usuario_id = $6
@@ -193,7 +197,7 @@ async function actualizarUsuario(req, res) {
                 [nombre_completo.trim(), email, rol_id, activoFinal, contrasenaHash, id]
             );
         } else {
-            result = await pool.query(
+            result = await client.query(
                 `UPDATE public.usuarios
                  SET nombre_completo = $1, email = $2, rol_id = $3, activo = $4
                  WHERE usuario_id = $5
@@ -207,7 +211,7 @@ async function actualizarUsuario(req, res) {
             const partes = nombre_completo.trim().split(/\s+/);
             const nombreEst = partes[0];
             const apellidoEst = partes.slice(1).join(" ") || " ";
-            await pool.query(
+            await client.query(
                 `UPDATE public.estudiantes
                  SET email = $1, nombre = $2, apellido = $3
                  WHERE estudiante_id = $4`,
@@ -215,14 +219,18 @@ async function actualizarUsuario(req, res) {
             );
         }
 
+        await client.query("COMMIT");
         res.json({ message: "Usuario actualizado correctamente.", usuario: result.rows[0] });
 
     } catch (error) {
+        try { await client.query("ROLLBACK"); } catch (_) { /* noop */ }
         if (error.code === "23505") {
             return res.status(409).json({ error: "Ya existe otro usuario con ese correo electrónico." });
         }
-        console.error("🔴 Error al actualizar usuario:", error);
+        console.error("[ERROR] Error al actualizar usuario:", error);
         res.status(500).json({ error: "Error interno al actualizar el usuario." });
+    } finally {
+        client.release();
     }
 }
 
@@ -239,7 +247,8 @@ async function desactivarUsuario(req, res) {
         const result = await pool.query(
             `UPDATE public.usuarios
              SET activo = false
-             WHERE usuario_id = $1 RETURNING *`,
+             WHERE usuario_id = $1
+             RETURNING usuario_id, nombre_completo, email, rol_id, activo`,
             [id]
         );
 
@@ -252,7 +261,7 @@ async function desactivarUsuario(req, res) {
         });
 
     } catch (error) {
-        console.error("🔴 Error al desactivar usuario:", error);
+        console.error("[ERROR] Error al desactivar usuario:", error);
         res.status(500).json({ error: "Error interno al cambiar estado del usuario." });
     }
 }
@@ -321,7 +330,7 @@ async function obtenerMiPerfil(req, res) {
 
         res.json({ usuario, stats });
     } catch (error) {
-        console.error("🔴 Error al obtener mi perfil:", error);
+        console.error("[ERROR] Error al obtener mi perfil:", error);
         res.status(500).json({ error: "Error al obtener tu perfil." });
     }
 }

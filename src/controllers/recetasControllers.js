@@ -222,7 +222,7 @@ async function crearReceta(req, res) {
       version: resultado.version,
     });
   } catch (error) {
-    console.error("🔴 Error al crear receta:", error);
+    console.error("[ERROR] Error al crear receta:", error);
     res.status(500).json({ error: "Error interno al crear la receta." });
   }
 }
@@ -255,7 +255,7 @@ async function obtenerRecetas(req, res) {
     );
     res.json(result.rows);
   } catch (error) {
-    console.error("🔴 Error al obtener recetas:", error);
+    console.error("[ERROR] Error al obtener recetas:", error);
     res.status(500).json({ error: "Error al obtener las recetas." });
   }
 }
@@ -301,7 +301,7 @@ async function obtenerDetalleRecetaCompleto(id, { soloAprobadas = false } = {}) 
       try {
         v.contenido_json = JSON.parse(v.contenido_json);
       } catch (e) {
-        console.error("🔴 contenido_json no es JSON válido para version_id", v.version_id, e);
+        console.error("[ERROR] contenido_json no es JSON válido para version_id", v.version_id, e);
         v.contenido_json = null;
       }
     }
@@ -358,7 +358,7 @@ async function obtenerRecetaPorId(req, res) {
       insumos: detalle.insumos
     });
   } catch (error) {
-    console.error("🔴 Error al obtener receta:", error);
+    console.error("[ERROR] Error al obtener receta:", error);
     res.status(500).json({ error: "Error interno al obtener la receta." });
   }
 }
@@ -407,7 +407,7 @@ async function actualizarReceta(req, res) {
 
     res.json({ message: "Receta actualizada correctamente.", receta: result.rows[0] });
   } catch (error) {
-    console.error("🔴 Error al actualizar receta:", error);
+    console.error("[ERROR] Error al actualizar receta:", error);
     res.status(500).json({ error: "Error interno al actualizar la receta." });
   }
 }
@@ -463,7 +463,7 @@ async function eliminarReceta(req, res) {
 
     res.json({ message: "Receta eliminada correctamente.", receta: eliminado });
   } catch (error) {
-    console.error("🔴 Error al eliminar receta:", error);
+    console.error("[ERROR] Error al eliminar receta:", error);
     res.status(500).json({ error: "Error interno al eliminar la receta." });
   }
 }
@@ -537,7 +537,7 @@ async function crearVersion(req, res) {
     if (error.code === "23505") {
       return res.status(409).json({ error: "Ya existe esa versión para esta receta." });
     }
-    console.error("🔴 Error al crear versión:", error);
+    console.error("[ERROR] Error al crear versión:", error);
     res.status(500).json({ error: "Error interno al crear la versión." });
   }
 }
@@ -630,7 +630,7 @@ async function aprobarVersion(req, res) {
     if (error.httpStatus) {
       return res.status(error.httpStatus).json({ error: error.message });
     }
-    console.error("🔴 Error al aprobar versión:", error);
+    console.error("[ERROR] Error al aprobar versión:", error);
     res.status(500).json({ error: "Error interno al aprobar la versión." });
   }
 }
@@ -675,7 +675,7 @@ async function asignarReceta(req, res) {
       acceso: result.rows[0] || null,
     });
   } catch (error) {
-    console.error("🔴 Error al asignar receta:", error);
+    console.error("[ERROR] Error al asignar receta:", error);
     res.status(500).json({ error: "Error interno al asignar la receta." });
   }
 }
@@ -711,7 +711,7 @@ async function misRecetas(req, res) {
 
     res.json(result.rows);
   } catch (error) {
-    console.error("🔴 Error al obtener mis recetas:", error);
+    console.error("[ERROR] Error al obtener mis recetas:", error);
     res.status(500).json({ error: "Error al obtener tus recetas asignadas." });
   }
 }
@@ -828,7 +828,7 @@ async function exportarRecetaPdf(req, res) {
 
     doc.end();
   } catch (error) {
-    console.error("🔴 Error al exportar receta a PDF:", error);
+    console.error("[ERROR] Error al exportar receta a PDF:", error);
     if (!res.headersSent) {
       res.status(500).json({ error: "Error al generar el PDF de la receta." });
     } else {

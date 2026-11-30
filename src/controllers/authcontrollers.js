@@ -62,7 +62,7 @@ function armarCorreoRecuperacion({ nombre, codigo, minutos }) {
           <span style="font-size: 32px; font-weight: 800; letter-spacing: 8px; color: #1a1a1a; font-family: monospace;">${codigo}</span>
         </div>
         <p style="font-size: 13px; color: #555555;">
-          ⏳ Este código es válido por <strong>${minutos} minutos</strong> y solo puede utilizarse una vez.
+          Este código es válido por <strong>${minutos} minutos</strong> y solo puede utilizarse una vez.
         </p>
         <p style="font-size: 12.5px; color: #777777; margin-bottom: 0;">
           Si tú no solicitaste este cambio, puedes ignorar este correo de forma segura; tu contraseña actual no será modificada.
@@ -86,7 +86,7 @@ function armarCorreoRecuperacion({ nombre, codigo, minutos }) {
   return { asunto, html, texto };
 }
 
-// 📌 REGISTRO DE USUARIO (Uso interno administrativo)
+// REGISTRO DE USUARIO (Uso interno administrativo)
 async function register(req, res) {
   const { nombre_completo, usuario_id, contrasena, titulacion_id } = req.body;
   const email = normalizarEmail(req.body.email);
@@ -153,7 +153,7 @@ async function register(req, res) {
 
   } catch (err) {
     await client.query("ROLLBACK");
-    console.error("🔴 register:", err.message);
+    console.error("[ERROR] register:", err.message);
     if (err.code === "23505") {
       if (err.detail && err.detail.includes("email")) {
         return res.status(409).json({ error: "Ya existe una cuenta con ese correo electrónico." });
@@ -170,7 +170,7 @@ async function register(req, res) {
 }
 
 
-// 📌 LOGIN
+// LOGIN
 async function login(req, res) {
   const email = normalizarEmail(req.body.email);
   const { contrasena } = req.body;
@@ -220,12 +220,12 @@ async function login(req, res) {
     });
 
   } catch (error) {
-    console.error("🔴 Error en login:", error);
+    console.error("[ERROR] Error en login:", error);
     res.status(500).json({ error: "Error en el login." });
   }
 }
 
-// 📌 PASO 1: SOLICITAR CÓDIGO DE RECUPERACIÓN POR CORREO
+// PASO 1: SOLICITAR CÓDIGO DE RECUPERACIÓN POR CORREO
 async function solicitarCodigoRecuperacion(req, res) {
   const email = normalizarEmail(req.body?.email);
 
@@ -241,14 +241,17 @@ async function solicitarCodigoRecuperacion(req, res) {
       [email]
     );
 
-    if (userRes.rows.length === 0) {
-      return res.status(404).json({ error: "No encontramos ninguna cuenta registrada con ese correo electrónico." });
+    const MENSAJE_GENERICO = "Si el correo electrónico está registrado y activo, recibirás un código de verificación de 6 dígitos.";
+
+    if (userRes.rows.length === 0 || userRes.rows[0].activo === false) {
+      return res.json({
+        message: MENSAJE_GENERICO,
+        modo: modo(),
+        expira_minutos: MINUTOS_EXPIRACION_CODIGO
+      });
     }
 
     const user = userRes.rows[0];
-    if (user.activo === false) {
-      return res.status(403).json({ error: "Tu cuenta se encuentra inactiva. Contacta a Administración." });
-    }
 
     const codigo = String(crypto.randomInt(100000, 1000000));
     const codigoHash = hashCodigo(codigo);
@@ -283,32 +286,29 @@ async function solicitarCodigoRecuperacion(req, res) {
         texto: correo.texto
       });
 
-      if (envio.estado === "SIMULADO") {
-        console.log(`🔑 [MODO SIMULADO] Código de recuperación para ${email}: ${codigo}`);
+      if (envio.estado === "SIMULADO" && process.env.NODE_ENV !== "production") {
+        console.log(`[SIMULADO] Código de recuperación para ${email}: ${codigo}`);
       }
 
       return res.json({
-        message: envio.estado === "SIMULADO"
-          ? "Código de recuperación generado (modo demostración sin servidor SMTP configurado)."
-          : "Hemos enviado un código de 6 dígitos a tu correo electrónico.",
+        message: MENSAJE_GENERICO,
         modo: modo(),
-        expira_minutos: MINUTOS_EXPIRACION_CODIGO,
-        ...(envio.estado === "SIMULADO" ? { codigo_simulado: codigo } : {})
+        expira_minutos: MINUTOS_EXPIRACION_CODIGO
       });
     } catch (mailErr) {
-      console.error("🔴 Error enviando correo de recuperación:", mailErr.message);
+      console.error("[ERROR] Error enviando correo de recuperación:", mailErr.message);
       await pool.query(`DELETE FROM public.recuperacion_contrasena WHERE recuperacion_id = $1`, [recuperacionId]).catch(() => {});
       return res.status(502).json({
         error: "No se pudo enviar el correo de recuperación. Verifica la configuración SMTP del servidor."
       });
     }
   } catch (error) {
-    console.error("🔴 solicitarCodigoRecuperacion:", error);
+    console.error("[ERROR] solicitarCodigoRecuperacion:", error);
     res.status(500).json({ error: "Error al procesar la solicitud de recuperación." });
   }
 }
 
-// 📌 PASO 2: VERIFICAR CÓDIGO DE RECUPERACIÓN
+// PASO 2: VERIFICAR CÓDIGO DE RECUPERACIÓN
 async function verificarCodigoRecuperacion(req, res) {
   const email = normalizarEmail(req.body?.email);
   const codigo = String(req.body?.codigo || "").trim();
@@ -363,12 +363,12 @@ async function verificarCodigoRecuperacion(req, res) {
       valido: true
     });
   } catch (error) {
-    console.error("🔴 verificarCodigoRecuperacion:", error);
+    console.error("[ERROR] verificarCodigoRecuperacion:", error);
     res.status(500).json({ error: "Error al verificar el código de recuperación." });
   }
 }
 
-// 📌 PASO 3: RESTABLECER CONTRASEÑA CON EL CÓDIGO
+// PASO 3: RESTABLECER CONTRASEÑA CON EL CÓDIGO
 async function restablecerContrasena(req, res) {
   const email = normalizarEmail(req.body?.email);
   const codigo = String(req.body?.codigo || "").trim();
@@ -451,7 +451,7 @@ async function restablecerContrasena(req, res) {
     });
   } catch (error) {
     await client.query("ROLLBACK");
-    console.error("🔴 restablecerContrasena:", error);
+    console.error("[ERROR] restablecerContrasena:", error);
     res.status(500).json({ error: "Error interno al restablecer la contraseña." });
   } finally {
     client.release();

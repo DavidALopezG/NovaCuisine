@@ -3,6 +3,7 @@ const pool = require("../db");
 const XLSX = require("xlsx");
 const PDFDocument = require("pdfkit");
 const { fechaISOValida } = require("../utils/validaciones");
+const { aplicarRecargosSiToca } = require("../utils/cobrosCore");
 
 // Expresión SQL reutilizable: calcula el estado real de una obligación
 // (PAGADO / VENCIDO / PARCIAL / PENDIENTE), igual que se calcula en el
@@ -10,7 +11,7 @@ const { fechaISOValida } = require("../utils/validaciones");
 // con lo que ve el estudiante.
 const ESTADO_REAL_SQL = `
   CASE
-    WHEN co.estado = 'PAGADO' THEN 'PAGADO'
+    WHEN UPPER(TRIM(co.estado)) = 'PAGADO' THEN 'PAGADO'
     WHEN co.fecha_vencimiento < CURRENT_DATE THEN 'VENCIDO'
     WHEN co.monto_pagado > 0 THEN 'PARCIAL'
     ELSE 'PENDIENTE'
@@ -65,6 +66,7 @@ function construirFiltros(query) {
    ============================================================ */
 async function obtenerResumen(req, res) {
   try {
+    await aplicarRecargosSiToca(pool);
     const { where, params } = construirFiltros(req.query);
 
     const result = await pool.query(
@@ -86,7 +88,7 @@ async function obtenerResumen(req, res) {
     res.json(result.rows[0]);
   } catch (error) {
     if (error.httpStatus) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 obtenerResumen (reportes):", error);
+    console.error("[ERROR] obtenerResumen (reportes):", error);
     res.status(500).json({ error: "Error al calcular el resumen del reporte." });
   }
 }
@@ -97,6 +99,7 @@ async function obtenerResumen(req, res) {
    ============================================================ */
 async function obtenerSerieMensual(req, res) {
   try {
+    await aplicarRecargosSiToca(pool);
     const { where, params } = construirFiltros(req.query);
 
     const result = await pool.query(
@@ -115,7 +118,7 @@ async function obtenerSerieMensual(req, res) {
     res.json(result.rows);
   } catch (error) {
     if (error.httpStatus) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 obtenerSerieMensual:", error);
+    console.error("[ERROR] obtenerSerieMensual:", error);
     res.status(500).json({ error: "Error al calcular la serie mensual." });
   }
 }
@@ -126,6 +129,7 @@ async function obtenerSerieMensual(req, res) {
    ============================================================ */
 async function obtenerPorTitulacion(req, res) {
   try {
+    await aplicarRecargosSiToca(pool);
     const { where, params } = construirFiltros(req.query);
 
     const result = await pool.query(
@@ -145,7 +149,7 @@ async function obtenerPorTitulacion(req, res) {
     res.json(result.rows);
   } catch (error) {
     if (error.httpStatus) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 obtenerPorTitulacion:", error);
+    console.error("[ERROR] obtenerPorTitulacion:", error);
     res.status(500).json({ error: "Error al calcular el reporte por titulación." });
   }
 }
@@ -156,6 +160,7 @@ async function obtenerPorTitulacion(req, res) {
    ============================================================ */
 async function obtenerPorEstado(req, res) {
   try {
+    await aplicarRecargosSiToca(pool);
     const { where, params } = construirFiltros(req.query);
 
     const result = await pool.query(
@@ -174,7 +179,7 @@ async function obtenerPorEstado(req, res) {
     res.json(result.rows);
   } catch (error) {
     if (error.httpStatus) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 obtenerPorEstado:", error);
+    console.error("[ERROR] obtenerPorEstado:", error);
     res.status(500).json({ error: "Error al calcular la distribución por estado." });
   }
 }
@@ -186,6 +191,7 @@ async function obtenerPorEstado(req, res) {
    ============================================================ */
 async function obtenerObligacionesFiltradas(req, res) {
   try {
+    await aplicarRecargosSiToca(pool);
     const { where, params } = construirFiltros(req.query);
 
     const page  = Math.max(parseInt(req.query.page)  || 1, 1);
@@ -234,7 +240,7 @@ async function obtenerObligacionesFiltradas(req, res) {
     });
   } catch (error) {
     if (error.httpStatus) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 obtenerObligacionesFiltradas:", error);
+    console.error("[ERROR] obtenerObligacionesFiltradas:", error);
     res.status(500).json({ error: "Error al obtener las obligaciones filtradas." });
   }
 }
@@ -244,6 +250,7 @@ async function obtenerObligacionesFiltradas(req, res) {
    trae resumen + detalle completo (sin paginar) según los filtros
    ============================================================ */
 async function obtenerDatosParaExportar(query) {
+  await aplicarRecargosSiToca(pool);
   const { where, params } = construirFiltros(query);
 
   const resumenResult = await pool.query(
@@ -343,7 +350,7 @@ async function exportarExcel(req, res) {
     res.send(buffer);
   } catch (error) {
     if (error.httpStatus) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 exportarExcel:", error);
+    console.error("[ERROR] exportarExcel:", error);
     res.status(500).json({ error: "Error al generar el archivo Excel." });
   }
 }
@@ -466,7 +473,7 @@ async function exportarPdf(req, res) {
     doc.end();
   } catch (error) {
     if (error.httpStatus && !res.headersSent) return res.status(error.httpStatus).json({ error: error.message });
-    console.error("🔴 exportarPdf:", error);
+    console.error("[ERROR] exportarPdf:", error);
     // Si ya se empezó a escribir el PDF en la respuesta no se puede mandar JSON,
     // así que solo se responde con error si la exportación falló antes de doc.pipe(res).
     if (!res.headersSent) {

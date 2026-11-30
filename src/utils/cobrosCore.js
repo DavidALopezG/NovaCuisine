@@ -10,7 +10,7 @@ const pool = require("../db");
  */
 const estadoRealSql = (alias = "co") => `
   CASE
-    WHEN ${alias}.estado = 'PAGADO' THEN 'PAGADO'
+    WHEN UPPER(TRIM(${alias}.estado)) = 'PAGADO' THEN 'PAGADO'
     WHEN ${alias}.fecha_vencimiento::date < CURRENT_DATE THEN 'VENCIDO'
     WHEN ${alias}.monto_pagado > 0 THEN 'PARCIAL'
     ELSE 'PENDIENTE'
@@ -73,7 +73,7 @@ async function aplicarRecargos(client = pool, { estudianteId = null, obligacionI
                     cfg.recargo_tipo, cfg.recargo_valor, cfg.recargo_tope_porcentaje
                FROM public.cobros_obligaciones co
                CROSS JOIN cfg
-              WHERE co.estado <> 'PAGADO'
+              WHERE UPPER(TRIM(co.estado)) <> 'PAGADO'
                 AND ($2::text IS NULL OR co.estudiante_id::text = $2::text)
                 AND ($3::int  IS NULL OR co.obligacion_id = $3::int)
          ),
@@ -152,7 +152,7 @@ async function registrarAjuste(client, { tipo, obligacion_id = null, plan_id = n
             [tipo, obligacion_id, plan_id, monto, detalle ? String(detalle).slice(0, 400) : null, usuario === null ? null : String(usuario)]
         );
     } catch (error) {
-        console.error("⚠️ No se pudo registrar el ajuste de cobros:", error.message);
+        console.error("[WARN] No se pudo registrar el ajuste de cobros:", error.message);
     }
 }
 

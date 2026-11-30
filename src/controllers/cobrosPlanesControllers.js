@@ -3,7 +3,7 @@
 // condonación de recargos y configuración de la mora. Todas las rutas son de Administrador.
 const crypto = require("crypto");
 const pool = require("../db");
-const { aCentavos } = require("../utils/validaciones");
+const { aCentavos, hoyISO } = require("../utils/validaciones");
 const {
     aplicarRecargos,
     estadoRealSql,
@@ -51,7 +51,7 @@ function responderError(res, error, etiqueta) {
     if (error.httpStatus) {
         return res.status(error.httpStatus).json({ error: error.message, ...(error.extra || {}) });
     }
-    console.error(`🔴 ${etiqueta}:`, error);
+    console.error(`[ERROR] ${etiqueta}:`, error);
     return res.status(500).json({ error: "Error interno del servidor." });
 }
 
@@ -637,7 +637,7 @@ async function actualizarConfiguracion(req, res) {
             desde = parseFechaISO(recargo_desde);
             if (!desde) throw falla(400, "recargo_desde no es una fecha válida.");
         } else if (recargo_activo && previa.rows[0] && !previa.rows[0].recargo_activo) {
-            desde = new Date().toISOString().slice(0, 10); // al activar por primera vez: desde hoy
+            desde = hoyISO(); // al activar por primera vez: desde hoy (hora local)
         }
 
         await pool.query(

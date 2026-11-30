@@ -6,11 +6,11 @@ const COSTO_MAXIMO = 100000;
 
 /** Valida el cuerpo de crear insumo. Devuelve mensaje de error o null. */
 function validarInsumo({ nombre_insumo, costo_unitario, unidad_medida }) {
-  if (!textoEnRango(nombre_insumo, 2, 120)) {
-    return "El nombre del insumo debe tener entre 2 y 120 caracteres.";
+  if (!textoEnRango(nombre_insumo, 2, 100)) {
+    return "El nombre del insumo debe tener entre 2 y 100 caracteres.";
   }
-  if (!textoEnRango(unidad_medida, 1, 30)) {
-    return "La unidad de medida es obligatoria (máximo 30 caracteres).";
+  if (!textoEnRango(unidad_medida, 1, 20)) {
+    return "La unidad de medida es obligatoria (máximo 20 caracteres).";
   }
   if (!numeroEnRango(costo_unitario, { min: 0, max: COSTO_MAXIMO })) {
     return `costo_unitario debe ser un número entre 0 y ${COSTO_MAXIMO}.`;
@@ -27,7 +27,7 @@ async function obtenerInsumos(req, res) {
     );
     res.json(result.rows);
   } catch (error) {
-    console.error("🔴 Error al obtener insumos:", error);
+    console.error("[ERROR] Error al obtener insumos:", error);
     res.status(500).json({ error: "Error al obtener los insumos." });
   }
 }
@@ -69,7 +69,7 @@ async function crearInsumo(req, res) {
     if (error.code === "23505") {
       return res.status(409).json({ error: "Ese insumo ya existe." });
     }
-    console.error("🔴 Error al crear insumo:", error);
+    console.error("[ERROR] Error al crear insumo:", error);
     res.status(500).json({ error: "Error interno al crear el insumo." });
   }
 }

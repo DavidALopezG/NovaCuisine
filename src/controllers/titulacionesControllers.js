@@ -4,8 +4,8 @@ const { obtenerValoresCategoria, obtenerNivelesAcademicos } = require("../utils/
 
 async function validarTitulacion({ nombre_titulacion, tipo, duracion_meses }) {
     const nombre = String(nombre_titulacion || "").trim();
-    if (nombre.length < 3 || nombre.length > 120) {
-        return { error: "El nombre de la titulación debe tener entre 3 y 120 caracteres." };
+    if (nombre.length < 3 || nombre.length > 100) {
+        return { error: "El nombre de la titulación debe tener entre 3 y 100 caracteres." };
     }
     const tiposValidos = await obtenerValoresCategoria("TIPO_TITULACION", ["Titulación", "Certificación"]);
     if (!tipo || !tiposValidos.includes(tipo)) {
@@ -31,7 +31,7 @@ async function obtenerTitulaciones(req, res) {
         );
         res.json(result.rows);
     } catch (error) {
-        console.error("🔴 Error al obtener titulaciones:", error);
+        console.error("[ERROR] Error al obtener titulaciones:", error);
         res.status(500).json({ error: "Error al obtener las titulaciones." });
     }
 }
@@ -65,10 +65,6 @@ async function crearTitulacion(req, res) {
         const asignaturasCreadas = [];
 
         if (asignaturasIniciales.length > 0) {
-            await client.query(`
-                ALTER TABLE public.asignaturas ADD COLUMN IF NOT EXISTS nivel_orden INTEGER NOT NULL DEFAULT 1;
-                ALTER TABLE public.asignaturas ADD COLUMN IF NOT EXISTS prerrequisito_id INTEGER REFERENCES public.asignaturas(asignatura_id) ON DELETE SET NULL;
-            `);
             const nivelesCat = await obtenerNivelesAcademicos();
             const mapaNivelOrden = new Map(nivelesCat.map(n => [n.valor, Number(n.orden) || 1]));
             const nombresVistos = new Set();
@@ -76,9 +72,9 @@ async function crearTitulacion(req, res) {
             for (const item of asignaturasIniciales) {
                 const nomAsig = String(item?.nombre_asignatura || "").trim();
                 if (!nomAsig) continue;
-                if (nomAsig.length < 3 || nomAsig.length > 120) {
+                if (nomAsig.length < 3 || nomAsig.length > 100) {
                     await client.query("ROLLBACK");
-                    return res.status(400).json({ error: `La asignatura "${nomAsig}" debe tener entre 3 y 120 caracteres.` });
+                    return res.status(400).json({ error: `La asignatura "${nomAsig}" debe tener entre 3 y 100 caracteres.` });
                 }
                 const claveNom = nomAsig.toLowerCase();
                 if (nombresVistos.has(claveNom)) {
@@ -112,7 +108,7 @@ async function crearTitulacion(req, res) {
         if (error.code === "23505") {
             return res.status(409).json({ error: "Esa titulación o alguna de sus asignaturas ya existe." });
         }
-        console.error("🔴 Error al crear titulación:", error);
+        console.error("[ERROR] Error al crear titulación:", error);
         res.status(500).json({ error: "Error interno al crear la titulación." });
     } finally {
         client.release();
@@ -151,7 +147,7 @@ async function actualizarTitulacion(req, res) {
 
         res.json({ message: "Titulación actualizada.", titulacion: result.rows[0] });
     } catch (error) {
-        console.error("🔴 Error al actualizar titulación:", error);
+        console.error("[ERROR] Error al actualizar titulación:", error);
         res.status(500).json({ error: "Error interno al actualizar la titulación." });
     }
 }
@@ -176,7 +172,7 @@ async function eliminarTitulacion(req, res) {
                 error: "No se puede eliminar: hay asignaturas o estudiantes vinculados a esta titulación."
             });
         }
-        console.error("🔴 Error al eliminar titulación:", error);
+        console.error("[ERROR] Error al eliminar titulación:", error);
         res.status(500).json({ error: "Error interno al eliminar la titulación." });
     }
 }

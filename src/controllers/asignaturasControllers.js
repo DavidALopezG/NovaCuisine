@@ -23,8 +23,8 @@ async function asegurarColumnasAsignaturas() {
 async function validarAsignatura({ nombre_asignatura, titulacion_id, nivel, prerrequisito_id }, excluirId = null) {
   await asegurarColumnasAsignaturas();
 
-  if (!textoEnRango(nombre_asignatura, 3, 120)) {
-    return { error: "El nombre de la asignatura debe tener entre 3 y 120 caracteres." };
+  if (!textoEnRango(nombre_asignatura, 3, 100)) {
+    return { error: "El nombre de la asignatura debe tener entre 3 y 100 caracteres." };
   }
   if (!titulacion_id) {
     return { error: "Selecciona la titulación a la que pertenece la asignatura." };
@@ -108,7 +108,7 @@ async function obtenerAsignaturas(req, res) {
     );
     res.json(result.rows);
   } catch (error) {
-    console.error("🔴 Error al obtener asignaturas:", error);
+    console.error("[ERROR] Error al obtener asignaturas:", error);
     res.status(500).json({ error: "Error al obtener las asignaturas." });
   }
 }
@@ -142,7 +142,7 @@ async function crearAsignatura(req, res) {
     if (error.code === "23505") {
       return res.status(409).json({ error: "Esa asignatura ya existe." });
     }
-    console.error("🔴 Error al crear asignatura:", error);
+    console.error("[ERROR] Error al crear asignatura:", error);
     res.status(500).json({ error: "Error interno al crear la asignatura." });
   }
 }
@@ -205,7 +205,7 @@ async function actualizarAsignatura(req, res) {
     if (error.code === "23505") {
       return res.status(409).json({ error: "Ya existe otra asignatura con ese nombre." });
     }
-    console.error("🔴 Error al actualizar asignatura:", error);
+    console.error("[ERROR] Error al actualizar asignatura:", error);
     res.status(500).json({ error: "Error interno al actualizar la asignatura." });
   }
 }
@@ -230,7 +230,7 @@ async function eliminarAsignatura(req, res) {
         error: "No se puede eliminar: hay horarios/grupos o recetas vinculados a esta asignatura."
       });
     }
-    console.error("🔴 Error al eliminar asignatura:", error);
+    console.error("[ERROR] Error al eliminar asignatura:", error);
     res.status(500).json({ error: "Error interno al eliminar la asignatura." });
   }
 }

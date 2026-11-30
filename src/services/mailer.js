@@ -6,6 +6,20 @@
 // en modo "simulado" automáticamente para que el sistema nunca falle en entornos sin SMTP.
 
 const pool = require("../db");
+const { decrypt } = require("../encryptionService");
+
+const PREFIJO_CIFRADO = "enc:";
+
+function descifrarSmtpPass(valor) {
+    const str = String(valor ?? "");
+    if (!str.startsWith(PREFIJO_CIFRADO)) return str;
+    try {
+        return decrypt(str.slice(PREFIJO_CIFRADO.length));
+    } catch (e) {
+        console.warn("[WARN] No se pudo descifrar SMTP_PASS almacenado:", e.message);
+        return "";
+    }
+}
 
 let cacheSmtp = null;
 let cacheExpiraEn = 0;
@@ -39,7 +53,7 @@ async function cargarConfigSmtp() {
         for (const row of res.rows) {
             const val = String(row.valor ?? "").trim();
             if (val !== "") {
-                cfg[row.codigo] = row.codigo === "SMTP_PASS" ? String(row.valor ?? "") : val;
+                cfg[row.codigo] = row.codigo === "SMTP_PASS" ? descifrarSmtpPass(row.valor) : val;
             }
         }
     } catch (_) {

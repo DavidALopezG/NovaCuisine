@@ -48,7 +48,7 @@ async function asegurarColumnasHorarios() {
         `);
         columnasPeriodoVerificadas = true;
     } catch (e) {
-        console.warn("⚠️ asegurarColumnasHorarios:", e.message);
+        console.warn("[WARN] asegurarColumnasHorarios:", e.message);
     }
 }
 
@@ -109,13 +109,18 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
     return null;
 }
 
-    async function validarHorarioSinConflicto({ dia_semana, hora_inicio, hora_fin, docente_id, aula, excluirHorarioId, excluirHorarioIds }) {
+    async function validarHorarioSinConflicto({ dia_semana, hora_inicio, hora_fin, docente_id, aula, periodo_academico, excluirHorarioId, excluirHorarioIds }) {
         if (hora_fin <= hora_inicio) {
             return "La hora de fin debe ser posterior a la hora de inicio.";
         }
 
-        const condiciones = [`dia_semana = $1`, `hora_inicio < $2`, `hora_fin > $3`];
+        const condiciones = [`dia_semana = $1`, `hora_inicio < $2`, `hora_fin > $3`, `vigente = true`];
         const params = [dia_semana, hora_fin, hora_inicio];
+
+        if (periodo_academico) {
+            params.push(String(periodo_academico).trim());
+            condiciones.push(`periodo_academico = $${params.length}`);
+        }
 
         const condicionesChoque = [];
         if (docente_id) {
@@ -200,7 +205,9 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
                     if (errorDatos) {
                         return res.status(400).json({ error: errorDatos });
                     }
-                    const errorConflicto = await validarHorarioSinConflicto({ dia_semana: d, hora_inicio, hora_fin, docente_id, aula });
+                    const errorConflicto = await validarHorarioSinConflicto({
+                        dia_semana: d, hora_inicio, hora_fin, docente_id, aula, periodo_academico: periodoFinal
+                    });
                     if (errorConflicto) {
                         return res.status(409).json({ error: `${d}: ${errorConflicto}` });
                     }
@@ -229,7 +236,7 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
                 });
             } catch (error) {
                 await client.query("ROLLBACK");
-                console.error("🔴 Error al crear horario:", error);
+                console.error("[ERROR] Error al crear horario:", error);
                 res.status(500).json({ error: "Error interno al crear el horario." });
             } finally {
                 client.release();
@@ -274,7 +281,7 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
 
                 res.json(result.rows);
             } catch (error) {
-                console.error("🔴 Error al obtener horarios:", error);
+                console.error("[ERROR] Error al obtener horarios:", error);
                 res.status(500).json({ error: "Error al obtener los horarios." });
             }
         }
@@ -328,7 +335,7 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
                 if (error.code === "23503") {
                     return res.status(409).json({ error: "No se puede eliminar: el grupo tiene registros vinculados." });
                 }
-                console.error("🔴 Error al eliminar horario:", error);
+                console.error("[ERROR] Error al eliminar horario:", error);
                 res.status(500).json({ error: "Error interno al eliminar el horario." });
             }
         }
@@ -385,7 +392,7 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
         const hermanos = await obtenerHorariosDelMismoGrupo(client, existente.rows[0]);
         const idsGrupo = hermanos.map(h => h.horario_id);
         const grupoCodigo = existente.rows[0].grupo_codigo
-            || `GRP - ${ asignatura_id } - ${ Date.now().toString().slice(-6) } - ${ Math.floor(Math.random() * 90 + 10) }`;
+            || `GRP-${asignatura_id}-${Date.now().toString().slice(-6)}-${Math.floor(Math.random() * 90 + 10)}`;
 
         modalidad = modalidad ? String(modalidad).trim() : (existente.rows[0].modalidad || "Presencial");
         const periodoFinal = (periodo_academico && String(periodo_academico).trim())
@@ -409,6 +416,7 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
                 dia_semana: d, hora_inicio, hora_fin,
                 docente_id: docenteFinal,
                 aula,
+                periodo_academico: periodoFinal,
                 excluirHorarioIds: idsGrupo
             });
             if (errorConflicto) {
@@ -515,7 +523,7 @@ async function validarDatosHorario({ asignatura_id, dia_semana, hora_inicio, hor
         });
     } catch (error) {
         await client.query("ROLLBACK").catch(() => {});
-        console.error("🔴 Error al actualizar horario:", error);
+        console.error("[ERROR] Error al actualizar horario:", error);
         res.status(500).json({ error: "Error interno al actualizar el horario." });
     } finally {
         client.release();
@@ -549,7 +557,7 @@ async function obtenerMiHorario(req, res) {
 
         res.json(result.rows);
     } catch (error) {
-        console.error("🔴 Error al obtener mi horario:", error);
+        console.error("[ERROR] Error al obtener mi horario:", error);
         res.status(500).json({ error: "Error al obtener tu horario." });
     }
 }
@@ -602,7 +610,7 @@ async function obtenerEstudiantesDeHorario(req, res) {
 
         res.json(ordenados);
     } catch (error) {
-        console.error("🔴 Error al obtener estudiantes del horario:", error);
+        console.error("[ERROR] Error al obtener estudiantes del horario:", error);
         res.status(500).json({ error: "Error al obtener los estudiantes matriculados." });
     }
 }
@@ -875,7 +883,7 @@ async function matricularEstudiante(req, res) {
         if (error.code === "23503") {
             return res.status(400).json({ error: "El horario o el estudiante no existen." });
         }
-        console.error("🔴 Error al matricular estudiante:", error);
+        console.error("[ERROR] Error al matricular estudiante:", error);
         res.status(500).json({ error: "Error interno al matricular al estudiante." });
     } finally {
         client.release();
@@ -924,7 +932,7 @@ async function retirarEstudiante(req, res) {
             matricula: result.rows[0]
         });
     } catch (error) {
-        console.error("🔴 Error al retirar estudiante:", error);
+        console.error("[ERROR] Error al retirar estudiante:", error);
         res.status(500).json({ error: "Error interno al retirar al estudiante." });
     }
 }
@@ -985,7 +993,7 @@ async function actualizarEstadoAcademico(req, res) {
             matricula: result.rows[0]
         });
     } catch (error) {
-        console.error("🔴 actualizarEstadoAcademico:", error);
+        console.error("[ERROR] actualizarEstadoAcademico:", error);
         res.status(500).json({ error: "Error al actualizar el estado académico del estudiante." });
     }
 }

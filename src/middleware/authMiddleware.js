@@ -28,7 +28,7 @@ async function verifyToken(req, res, next) {
     req.user = { ...decoded, rol: Number(r.rows[0].rol_id) };
     next();
   } catch (err) {
-    console.error("🔴 verifyToken:", err);
+    console.error("[ERROR] verifyToken:", err);
     return res.status(500).json({ error: "Error al validar la sesión." });
   }
 }

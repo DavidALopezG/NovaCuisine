@@ -1,4 +1,6 @@
 // src/controllers/cobrosControllers.js
+const fs = require("fs");
+const path = require("path");
 const pool = require("../db");
 const XLSX = require("xlsx");
 const { aCentavos, enteroPositivo, fechaISOValida, hoyISO } = require("../utils/validaciones");
@@ -96,7 +98,7 @@ async function crearObligacion(req, res) {
             obligacion: result.rows[0]
         });
     } catch (error) {
-        console.error("🔴 crearObligacion:", error);
+        console.error("[ERROR] crearObligacion:", error);
         res.status(500).json({ error: "Error interno al crear la obligación." });
     }
 }
@@ -115,7 +117,10 @@ async function obtenerObligaciones(req, res) {
                     ${estadoRealSql("co")} AS estado_real,
                     e.nombre, e.apellido, e.codigo_estudiante,
                     p.nombre AS plan_nombre,
-                    (SELECT COUNT(*)::int FROM public.cobros_obligaciones x WHERE x.plan_id = co.plan_id) AS plan_total_cuotas
+                    CASE WHEN co.plan_id IS NOT NULL
+                         THEN COUNT(*) OVER (PARTITION BY co.plan_id)::int
+                         ELSE 0
+                    END AS plan_total_cuotas
              FROM public.cobros_obligaciones co
              LEFT JOIN public.estudiantes e ON co.estudiante_id = e.estudiante_id
              LEFT JOIN public.cobros_planes p ON p.plan_id = co.plan_id
@@ -125,7 +130,7 @@ async function obtenerObligaciones(req, res) {
         );
         res.json(result.rows);
     } catch (error) {
-        console.error("🔴 obtenerObligaciones:", error);
+        console.error("[ERROR] obtenerObligaciones:", error);
         res.status(500).json({ error: "Error al obtener obligaciones." });
     }
 }
@@ -166,7 +171,7 @@ async function registrarPago(req, res) {
         if (error.httpStatus) {
             return res.status(error.httpStatus).json({ error: error.message });
         }
-        console.error("🔴 registrarPago:", error);
+        console.error("[ERROR] registrarPago:", error);
         res.status(500).json({ error: "Error interno al registrar el pago." });
     } finally {
         client.release();
@@ -204,7 +209,7 @@ async function aplicarPago(client, obligacion_id, montoCentavos, { usuario = nul
 
     const obl = oblRes.rows[0];
 
-    if (obl.estado === "PAGADO") {
+    if (String(obl.estado || "").trim().toUpperCase() === "PAGADO") {
         throw Object.assign(new Error("Esta obligación ya está completamente pagada."), { httpStatus: 400 });
     }
 
@@ -258,7 +263,7 @@ async function obtenerPagosObligacion(req, res) {
         );
         res.json(result.rows);
     } catch (error) {
-        console.error("🔴 obtenerPagosObligacion:", error);
+        console.error("[ERROR] obtenerPagosObligacion:", error);
         res.status(500).json({ error: "Error al obtener el historial de pagos." });
     }
 }
@@ -373,14 +378,14 @@ async function importarObligacionesExcel(req, res) {
             } catch (e) {
                 await client.query("ROLLBACK TO SAVEPOINT fila_import");
                 errores.push({ fila: numeroFila, motivo: "Error al guardar la fila." });
-                console.error(`🔴 importarExcel fila ${numeroFila}:`, e.message);
+                console.error(`[ERROR] importarExcel fila ${numeroFila}:`, e.message);
             }
         }
 
         await client.query("COMMIT");
     } catch (error) {
         try { await client.query("ROLLBACK"); } catch (_) { /* noop */ }
-        console.error("🔴 importarExcel:", error);
+        console.error("[ERROR] importarExcel:", error);
         return res.status(500).json({ error: "Error interno durante la importación." });
     } finally {
         client.release();
@@ -428,7 +433,7 @@ async function obtenerMisObligaciones(req, res) {
         );
         res.json(result.rows);
     } catch (error) {
-        console.error("🔴 obtenerMisObligaciones:", error);
+        console.error("[ERROR] obtenerMisObligaciones:", error);
         res.status(500).json({ error: "Error al obtener tu estado de cuenta." });
     }
 }
@@ -502,7 +507,7 @@ async function subirComprobante(req, res) {
         });
     } catch (error) {
         descartarArchivo();
-        console.error("🔴 subirComprobante:", error);
+        console.error("[ERROR] subirComprobante:", error);
         res.status(500).json({ error: "Error interno al subir el comprobante." });
     }
 }
@@ -564,7 +569,7 @@ async function aprobarComprobante(req, res) {
         if (error.httpStatus) {
             return res.status(error.httpStatus).json({ error: error.message });
         }
-        console.error("🔴 aprobarComprobante:", error);
+        console.error("[ERROR] aprobarComprobante:", error);
         res.status(500).json({ error: "Error interno al aprobar el comprobante." });
     } finally {
         client.release();
@@ -594,8 +599,55 @@ async function rechazarComprobante(req, res) {
 
         res.json({ message: "Comprobante rechazado.", obligacion: result.rows[0] });
     } catch (error) {
-        console.error("🔴 rechazarComprobante:", error);
+        console.error("[ERROR] rechazarComprobante:", error);
         res.status(500).json({ error: "Error interno al rechazar el comprobante." });
+    }
+}
+
+/* ═══════════════════════════════════════════════════════════
+   5e. GET /api/cobros/obligaciones/:id/comprobante  (Admin o Estudiante propietario)
+   Sirve el archivo del comprobante validando autenticación JWT y pertenencia.
+   ═══════════════════════════════════════════════════════════ */
+async function descargarComprobante(req, res) {
+    const { id } = req.params;
+    try {
+        const r = await pool.query(
+            `SELECT estudiante_id, comprobante_ruta
+               FROM public.cobros_obligaciones
+              WHERE obligacion_id = $1`,
+            [id]
+        );
+        if (r.rows.length === 0 || !r.rows[0].comprobante_ruta) {
+            return res.status(404).json({ error: "Comprobante no encontrado." });
+        }
+        const fila = r.rows[0];
+        if (Number(req.user.rol) !== 1 && String(fila.estudiante_id) !== String(req.user.id)) {
+            return res.status(403).json({ error: "No tienes permiso para acceder a este comprobante." });
+        }
+
+        const nombreArchivo = path.basename(String(fila.comprobante_ruta));
+        const dirComprobantes = path.resolve(__dirname, "..", "..", "uploads", "comprobantes");
+        const rutaArchivo = path.resolve(dirComprobantes, nombreArchivo);
+        if (!rutaArchivo.startsWith(dirComprobantes + path.sep) || !fs.existsSync(rutaArchivo)) {
+            return res.status(404).json({ error: "El archivo del comprobante no existe en el servidor." });
+        }
+
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        if (nombreArchivo.toLowerCase().endsWith(".pdf")) {
+            res.setHeader(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self' data:; object-src 'self'; frame-src 'self'; media-src 'self'; style-src 'unsafe-inline'"
+            );
+        } else {
+            res.setHeader(
+                "Content-Security-Policy",
+                "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+            );
+        }
+        return res.sendFile(rutaArchivo);
+    } catch (error) {
+        console.error("[ERROR] descargarComprobante:", error);
+        return res.status(500).json({ error: "Error interno al obtener el comprobante." });
     }
 }
 
@@ -606,55 +658,56 @@ async function obtenerResumenFinanciero(req, res) {
     try {
         await aplicarRecargosSiToca(pool);
 
-        const result = await pool.query(`
-            SELECT
-                COALESCE(SUM(monto_pagado), 0)::numeric(10,2)                        AS total_recaudado,
-                COALESCE(SUM(monto_total - monto_pagado), 0)::numeric(10,2)           AS total_pendiente,
-                COUNT(*) FILTER (WHERE estado IN ('PENDIENTE','PARCIAL'))::int         AS obligaciones_pendientes,
-                COUNT(DISTINCT estudiante_id) FILTER (
-                    WHERE estado IN ('PENDIENTE','PARCIAL')
-                    AND   fecha_vencimiento::date < CURRENT_DATE
-                )::int                                                                 AS estudiantes_morosos,
-                COALESCE(SUM(monto_total - monto_pagado) FILTER (
-                    WHERE estado <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
-                ), 0)::numeric(10,2)                                                   AS total_vencido,
-                COUNT(*) FILTER (
-                    WHERE estado <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
-                )::int                                                                 AS cuotas_vencidas,
-                COALESCE(SUM(recargo_acumulado), 0)::numeric(10,2)                     AS total_recargos,
-                COALESCE(SUM(monto_total - monto_pagado) FILTER (
-                    WHERE estado <> 'PAGADO'
-                    AND fecha_vencimiento::date BETWEEN CURRENT_DATE AND CURRENT_DATE + 30
-                ), 0)::numeric(10,2)                                                   AS por_vencer_30d,
-                CASE
-                    WHEN SUM(monto_total) > 0
-                    THEN ROUND(SUM(monto_pagado) / SUM(monto_total) * 100, 1)
-                    ELSE 0
-                END                                                                    AS efectividad_cobro
-            FROM public.cobros_obligaciones
-        `);
-
-        const pagos = await pool.query(`
-            SELECT
-                p.pago_id,
-                p.obligacion_id,
-                p.fecha_pago,
-                p.monto,
-                e.nombre || ' ' || e.apellido AS estudiante,
-                e.codigo_estudiante
-            FROM public.cobros_pagos p
-            JOIN public.cobros_obligaciones co ON co.obligacion_id = p.obligacion_id
-            JOIN public.estudiantes e ON co.estudiante_id = e.estudiante_id
-            ORDER BY p.fecha_pago DESC
-            LIMIT 10
-        `);
+        const [result, pagos] = await Promise.all([
+            pool.query(`
+                SELECT
+                    COALESCE(SUM(monto_pagado), 0)::numeric(10,2)                        AS total_recaudado,
+                    COALESCE(SUM(monto_total - monto_pagado), 0)::numeric(10,2)           AS total_pendiente,
+                    COUNT(*) FILTER (WHERE UPPER(TRIM(estado)) IN ('PENDIENTE','PARCIAL'))::int AS obligaciones_pendientes,
+                    COUNT(DISTINCT estudiante_id) FILTER (
+                        WHERE UPPER(TRIM(estado)) IN ('PENDIENTE','PARCIAL')
+                        AND   fecha_vencimiento::date < CURRENT_DATE
+                    )::int                                                                 AS estudiantes_morosos,
+                    COALESCE(SUM(monto_total - monto_pagado) FILTER (
+                        WHERE UPPER(TRIM(estado)) <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
+                    ), 0)::numeric(10,2)                                                   AS total_vencido,
+                    COUNT(*) FILTER (
+                        WHERE UPPER(TRIM(estado)) <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
+                    )::int                                                                 AS cuotas_vencidas,
+                    COALESCE(SUM(recargo_acumulado), 0)::numeric(10,2)                     AS total_recargos,
+                    COALESCE(SUM(monto_total - monto_pagado) FILTER (
+                        WHERE UPPER(TRIM(estado)) <> 'PAGADO'
+                        AND fecha_vencimiento::date BETWEEN CURRENT_DATE AND CURRENT_DATE + 30
+                    ), 0)::numeric(10,2)                                                   AS por_vencer_30d,
+                    CASE
+                        WHEN SUM(monto_total) > 0
+                        THEN ROUND(SUM(monto_pagado) / SUM(monto_total) * 100, 1)
+                        ELSE 0
+                    END                                                                    AS efectividad_cobro
+                FROM public.cobros_obligaciones
+            `),
+            pool.query(`
+                SELECT
+                    p.pago_id,
+                    p.obligacion_id,
+                    p.fecha_pago,
+                    p.monto,
+                    e.nombre || ' ' || e.apellido AS estudiante,
+                    e.codigo_estudiante
+                FROM public.cobros_pagos p
+                JOIN public.cobros_obligaciones co ON co.obligacion_id = p.obligacion_id
+                JOIN public.estudiantes e ON co.estudiante_id = e.estudiante_id
+                ORDER BY p.fecha_pago DESC
+                LIMIT 10
+            `)
+        ]);
 
         res.json({
             resumen: result.rows[0],
             pagosRecientes: pagos.rows
         });
     } catch (error) {
-        console.error("🔴 obtenerResumenFinanciero:", error);
+        console.error("[ERROR] obtenerResumenFinanciero:", error);
         res.status(500).json({ error: "Error al obtener el resumen financiero." });
     }
 }
@@ -670,5 +723,6 @@ module.exports = {
     obtenerResumenFinanciero,
     subirComprobante,
     aprobarComprobante,
-    rechazarComprobante
+    rechazarComprobante,
+    descargarComprobante
 };

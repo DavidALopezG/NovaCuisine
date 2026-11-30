@@ -66,7 +66,7 @@ async function asegurarTablaParametros(client = pool) {
         }
         tablaInicializada = true;
     } catch (e) {
-        console.warn("⚠️ asegurarTablaParametros:", e.message);
+        console.warn("[WARN] asegurarTablaParametros:", e.message);
     }
 }
 

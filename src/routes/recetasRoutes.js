@@ -12,7 +12,7 @@ const todos = authorizeRoles(1, 2, 3);
 
 router.use(verifyToken);
 
-// ⚠️ RUTAS ESTÁTICAS PRIMERO — antes de cualquier /:id
+// [WARN] RUTAS ESTÁTICAS PRIMERO — antes de cualquier /:id
 // Si se declaran después de /:id, Express las interpreta como un ID
 router.get("/mis-recetas", authorizeRoles(3), c.misRecetas);
 router.put("/versiones/:version_id/aprobar", adminODocente, c.aprobarVersion);

@@ -126,7 +126,7 @@ async function crearEstudiante(req, res) {
         if (error.code === "23503") {
             return res.status(400).json({ error: "Error de referencia con el usuario o titulación." });
         }
-        console.error("🔴 Error al crear estudiante:", error);
+        console.error("[ERROR] Error al crear estudiante:", error);
         res.status(500).json({ error: "Error interno al crear estudiante." });
     } finally {
         client.release();
@@ -158,7 +158,7 @@ async function obtenerEstudiantes(req, res) {
         res.json(result.rows);
 
     } catch (error) {
-        console.error("🔴 Error al obtener estudiantes:", error);
+        console.error("[ERROR] Error al obtener estudiantes:", error);
         res.status(500).json({ error: "Error al obtener estudiantes." });
     }
 }
@@ -180,7 +180,7 @@ async function obtenerEstudiantePorId(req, res) {
         res.json(result.rows[0]);
 
     } catch (error) {
-        console.error("🔴 Error al obtener estudiante:", error);
+        console.error("[ERROR] Error al obtener estudiante:", error);
         res.status(500).json({ error: "Error interno al obtener estudiante." });
     }
 }
@@ -254,7 +254,7 @@ async function actualizarEstudiante(req, res) {
             if (d.includes("codigo")) return res.status(409).json({ error: "Ya existe otro estudiante con ese código." });
             return res.status(409).json({ error: "Ya existe otro estudiante con esos datos." });
         }
-        console.error("🔴 Error al actualizar estudiante:", error);
+        console.error("[ERROR] Error al actualizar estudiante:", error);
         res.status(500).json({ error: "Error interno al actualizar estudiante." });
     }
 }
@@ -281,7 +281,7 @@ async function subirFotoEstudiante(req, res) {
 
         res.json({ message: "Foto actualizada correctamente.", foto_ruta: result.rows[0].foto_ruta });
     } catch (error) {
-        console.error("🔴 Error al subir foto de estudiante:", error);
+        console.error("[ERROR] Error al subir foto de estudiante:", error);
         res.status(500).json({ error: "Error interno al subir la foto." });
     }
 }
@@ -334,7 +334,7 @@ async function eliminarEstudiante(req, res) {
         });
 
     } catch (error) {
-        console.error("🔴 Error al eliminar estudiante:", error);
+        console.error("[ERROR] Error al eliminar estudiante:", error);
         res.status(500).json({ error: "Error interno al eliminar estudiante." });
     }
 }
@@ -393,7 +393,7 @@ async function obtenerMiPerfil(req, res) {
         });
 
     } catch (error) {
-        console.error("🔴 Error al obtener el perfil del estudiante:", error);
+        console.error("[ERROR] Error al obtener el perfil del estudiante:", error);
         res.status(500).json({ error: "Error interno al obtener el perfil." });
     }
 }
@@ -444,7 +444,7 @@ async function obtenerDetalleEstudiante(req, res) {
         });
 
     } catch (error) {
-        console.error("🔴 Error al obtener el detalle del estudiante:", error);
+        console.error("[ERROR] Error al obtener el detalle del estudiante:", error);
         res.status(500).json({ error: "Error interno al obtener el detalle del estudiante." });
     }
 }

@@ -2,7 +2,7 @@
 // Recordatorios de pago por correo: individual (botón en la fila del estudiante) y masivo
 // (todos los estudiantes con cuotas vencidas). Cada intento queda en cobros_notificaciones.
 const pool = require("../db");
-const { emailValido, normalizarEmail } = require("../utils/validaciones");
+const { emailValido, normalizarEmail, fechaISOValida } = require("../utils/validaciones");
 const { aplicarRecargos } = require("../utils/cobrosCore");
 const { enviarCorreo, modo, modoAsync } = require("../services/mailer");
 const { obtenerConfigGeneral } = require("../utils/parametrosCore");
@@ -13,7 +13,7 @@ const MAX_MASIVO = 200;
 
 const esc = (t) => String(t ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const usd = (n) => `$${Number(n).toFixed(2)}`;
-const fechaCorta = (d) => new Date(d).toISOString().slice(0, 10);
+const fechaCorta = (d) => fechaISOValida(d) || String(d ?? "").slice(0, 10);
 
 /** Carga lo que se le debe avisar a un estudiante (cuotas vencidas y próximas a vencer). */
 async function cargarPendientes(client, estudianteId) {
@@ -29,7 +29,7 @@ async function cargarPendientes(client, estudianteId) {
                 (CURRENT_DATE - co.fecha_vencimiento::date) AS dias_mora
            FROM public.cobros_obligaciones co
           WHERE co.estudiante_id::text = $1::text
-            AND co.estado <> 'PAGADO'
+            AND UPPER(TRIM(co.estado)) <> 'PAGADO'
             AND co.fecha_vencimiento::date <= CURRENT_DATE + $2::int
           ORDER BY co.fecha_vencimiento`,
         [String(estudianteId), DIAS_POR_VENCER]
@@ -114,7 +114,7 @@ async function notificarEstudiante(estudianteId, { forzar = false, usuario }) {
         await bitacora(pool, estudianteId, email, correo.asunto, r.estado, r.detalle, usuario);
         return { ok: true, tipo: r.estado, mensaje: r.estado === "SIMULADO" ? "Correo simulado (SMTP no configurado)." : "Correo enviado.", email };
     } catch (error) {
-        console.error("🔴 enviarCorreo:", error.message);
+        console.error("[ERROR] enviarCorreo:", error.message);
         await bitacora(pool, estudianteId, email, correo.asunto, "ERROR", error.message, usuario).catch(() => {});
         return { ok: false, tipo: "ERROR", mensaje: "No se pudo enviar el correo (revisa la configuración SMTP)." };
     }
@@ -130,7 +130,7 @@ async function enviarRecordatorio(req, res) {
         const m = await modoAsync();
         res.status(http).json({ ...(r.ok ? { message: r.mensaje } : { error: r.mensaje }), ...r, modo: m });
     } catch (error) {
-        console.error("🔴 enviarRecordatorio:", error);
+        console.error("[ERROR] enviarRecordatorio:", error);
         res.status(500).json({ error: "Error interno del servidor." });
     }
 }
@@ -141,7 +141,7 @@ async function enviarRecordatorioMasivo(req, res) {
         await aplicarRecargos(pool);
         const r = await pool.query(
             `SELECT DISTINCT estudiante_id FROM public.cobros_obligaciones
-              WHERE estado <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
+              WHERE UPPER(TRIM(estado)) <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
               LIMIT $1`, [MAX_MASIVO + 1]
         );
         if (r.rows.length > MAX_MASIVO) {
@@ -159,7 +159,7 @@ async function enviarRecordatorioMasivo(req, res) {
         const m = await modoAsync();
         res.json({ message: "Proceso terminado.", modo: m, ...resumen });
     } catch (error) {
-        console.error("🔴 enviarRecordatorioMasivo:", error);
+        console.error("[ERROR] enviarRecordatorioMasivo:", error);
         res.status(500).json({ error: "Error interno del servidor." });
     }
 }
@@ -177,7 +177,7 @@ async function listarNotificaciones(req, res) {
         const m = await modoAsync();
         res.json({ modo: m, notificaciones: r.rows });
     } catch (error) {
-        console.error("🔴 listarNotificaciones:", error);
+        console.error("[ERROR] listarNotificaciones:", error);
         res.status(500).json({ error: "Error interno del servidor." });
     }
 }
@@ -190,7 +190,7 @@ async function notificarMorososAutomatico() {
 
         const r = await pool.query(
             `SELECT DISTINCT estudiante_id FROM public.cobros_obligaciones
-              WHERE estado <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
+              WHERE UPPER(TRIM(estado)) <> 'PAGADO' AND fecha_vencimiento::date < CURRENT_DATE
               LIMIT $1`,
             [MAX_MASIVO]
         );
@@ -201,7 +201,7 @@ async function notificarMorososAutomatico() {
         }
         return { total: r.rows.length, notificados };
     } catch (e) {
-        console.warn("⚠️ notificarMorososAutomatico:", e.message);
+        console.warn("[WARN] notificarMorososAutomatico:", e.message);
         return { total: 0, notificados: 0 };
     }
 }

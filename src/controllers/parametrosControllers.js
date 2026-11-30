@@ -9,6 +9,7 @@ const {
     obtenerConfigGeneral
 } = require("../utils/parametrosCore");
 const { enviarCorreo, modoAsync, cargarConfigSmtp, invalidarCacheMailer } = require("../services/mailer");
+const { encrypt } = require("../encryptionService");
 const { emailValido, normalizarEmail } = require("../utils/validaciones");
 
 const CATEGORIAS_PERMITIDAS = [
@@ -61,7 +62,7 @@ async function obtenerCatalogosActivos(req, res) {
             }
         });
     } catch (error) {
-        console.error("🔴 obtenerCatalogosActivos:", error);
+        console.error("[ERROR] obtenerCatalogosActivos:", error);
         res.status(500).json({ error: "Error al cargar los catálogos del sistema." });
     }
 }
@@ -94,7 +95,7 @@ async function listarParametrosAdmin(req, res) {
             }
         });
     } catch (error) {
-        console.error("🔴 listarParametrosAdmin:", error);
+        console.error("[ERROR] listarParametrosAdmin:", error);
         res.status(500).json({ error: "Error al listar los parámetros del sistema." });
     }
 }
@@ -142,7 +143,7 @@ async function crearParametro(req, res) {
             parametro: result.rows[0]
         });
     } catch (error) {
-        console.error("🔴 crearParametro:", error);
+        console.error("[ERROR] crearParametro:", error);
         res.status(500).json({ error: "Error al crear el parámetro." });
     }
 }
@@ -206,7 +207,7 @@ async function actualizarParametro(req, res) {
             parametro: result.rows[0]
         });
     } catch (error) {
-        console.error("🔴 actualizarParametro:", error);
+        console.error("[ERROR] actualizarParametro:", error);
         res.status(500).json({ error: "Error al actualizar el parámetro." });
     }
 }
@@ -231,7 +232,7 @@ async function eliminarParametro(req, res) {
         await pool.query(`DELETE FROM public.parametros_sistema WHERE parametro_id = $1`, [id]);
         res.json({ message: "Parámetro eliminado correctamente." });
     } catch (error) {
-        console.error("🔴 eliminarParametro:", error);
+        console.error("[ERROR] eliminarParametro:", error);
         res.status(500).json({ error: "Error al eliminar el parámetro." });
     }
 }
@@ -260,9 +261,10 @@ async function guardarConfiguracionSmtp(req, res) {
             ["MAIL_MODE", ["auto", "smtp", "simulado"].includes(String(MAIL_MODE || "").toLowerCase()) ? String(MAIL_MODE).toLowerCase() : "auto"]
         ];
 
-        // Solo sobreescribir la contraseña si el admin envió una nueva (no vacía ni máscara)
+        // Solo sobreescribir la contraseña si el admin envió una nueva (no vacía ni máscara);
+        // se almacena cifrada con AES-256-CBC (prefijo "enc:") en parametros_sistema.
         if (typeof SMTP_PASS === "string" && SMTP_PASS.trim() !== "" && SMTP_PASS !== "********") {
-            pares.push(["SMTP_PASS", SMTP_PASS.trim()]);
+            pares.push(["SMTP_PASS", `enc:${encrypt(SMTP_PASS.trim())}`]);
         }
 
         for (const [codigo, valor] of pares) {
@@ -292,7 +294,7 @@ async function guardarConfiguracionSmtp(req, res) {
             modo_efectivo: modoEfectivo
         });
     } catch (error) {
-        console.error("🔴 guardarConfiguracionSmtp:", error);
+        console.error("[ERROR] guardarConfiguracionSmtp:", error);
         res.status(500).json({ error: "Error al guardar la configuración de correo." });
     }
 }
@@ -311,7 +313,7 @@ async function probarEnvioCorreo(req, res) {
             asunto: "NovaCuisine: Prueba de configuración de correo",
             html: `
                 <div style="font-family: Arial, sans-serif; max-width: 520px; padding: 20px; border: 1px solid #e0e0e0; border-radius: 10px;">
-                    <h3 style="color: #1a1a1a; margin-top: 0;">✅ Conexión de correo operativa</h3>
+                    <h3 style="color: #1a1a1a; margin-top: 0;">Conexión de correo operativa</h3>
                     <p>Este es un correo de prueba enviado desde el panel de <strong>Parámetros del Sistema de NovaCuisine</strong>.</p>
                     <p style="font-size: 13px; color: #555;">Tanto los códigos de recuperación de contraseña como las notificaciones de mora utilizarán esta configuración.</p>
                 </div>
@@ -327,7 +329,7 @@ async function probarEnvioCorreo(req, res) {
             detalle: r.detalle
         });
     } catch (error) {
-        console.error("🔴 probarEnvioCorreo:", error.message);
+        console.error("[ERROR] probarEnvioCorreo:", error.message);
         res.status(502).json({
             error: `Fallo al conectar con el servidor SMTP: ${error.message}`
         });

@@ -10,7 +10,7 @@ const soloEstudiante = authorizeRoles(3);
 
 router.use(verifyToken);
 
-// 🎓 Perfil del propio estudiante autenticado (debe ir antes de "/:id")
+// Perfil del propio estudiante autenticado (debe ir antes de "/:id")
 router.get('/perfil/me', soloEstudiante, estudiantesController.obtenerMiPerfil);
 
 // CRUD Estudiantes
