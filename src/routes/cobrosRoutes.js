@@ -62,9 +62,86 @@ router.post("/notificaciones/recordatorio",         soloAdmin, n.enviarRecordato
 router.post("/notificaciones/recordatorio-masivo",  soloAdmin, n.enviarRecordatorioMasivo);
 router.get("/notificaciones",                       soloAdmin, n.listarNotificaciones);
 
-// ── Admin: sembrado y limpieza aislada para pruebas de carga k6 (local y Railway) ──
+// ── Admin: sembrado, telemetría de recursos y limpieza aislada para pruebas de carga k6 (local y Railway) ──
+const fs = require("fs");
+const os = require("os");
 const pool = require("../db");
 const bcrypt = require("bcrypt");
+
+function detectContainerLimits() {
+    const hostRamBytes = os.totalmem();
+    const hostCpuCores = Math.max(1, os.cpus().length);
+
+    let effectiveRamBytes = hostRamBytes;
+    try {
+        if (fs.existsSync("/sys/fs/cgroup/memory.max")) {
+            const raw = fs.readFileSync("/sys/fs/cgroup/memory.max", "utf8").trim();
+            if (raw && raw !== "max") {
+                const parsed = Number(raw);
+                if (Number.isFinite(parsed) && parsed > 0 && parsed < hostRamBytes) {
+                    effectiveRamBytes = parsed;
+                }
+            }
+        } else if (fs.existsSync("/sys/fs/cgroup/memory/memory.limit_in_bytes")) {
+            const parsed = Number(fs.readFileSync("/sys/fs/cgroup/memory/memory.limit_in_bytes", "utf8").trim());
+            if (Number.isFinite(parsed) && parsed > 0 && parsed < hostRamBytes) {
+                effectiveRamBytes = parsed;
+            }
+        }
+    } catch (_) {}
+
+    let effectiveCpuCores = hostCpuCores;
+    try {
+        if (fs.existsSync("/sys/fs/cgroup/cpu.max")) {
+            const parts = fs.readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\s+/);
+            if (parts.length === 2 && parts[0] !== "max") {
+                const quota = Number(parts[0]);
+                const period = Number(parts[1]);
+                if (quota > 0 && period > 0) {
+                    effectiveCpuCores = Math.min(hostCpuCores, quota / period);
+                }
+            }
+        } else if (
+            fs.existsSync("/sys/fs/cgroup/cpu/cpu.cfs_quota_us") &&
+            fs.existsSync("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+        ) {
+            const quota = Number(fs.readFileSync("/sys/fs/cgroup/cpu/cpu.cfs_quota_us", "utf8").trim());
+            const period = Number(fs.readFileSync("/sys/fs/cgroup/cpu/cpu.cfs_period_us", "utf8").trim());
+            if (quota > 0 && period > 0) {
+                effectiveCpuCores = Math.min(hostCpuCores, quota / period);
+            }
+        }
+    } catch (_) {}
+
+    return {
+        hostRamBytes,
+        effectiveRamBytes,
+        hostCpuCores,
+        effectiveCpuCores: Number(Math.max(0.1, effectiveCpuCores).toFixed(2))
+    };
+}
+
+const CONTAINER_LIMITS = detectContainerLimits();
+
+router.get("/k6-metrics", soloAdmin, (req, res) => {
+    const cpu = process.cpuUsage();
+    const mem = process.memoryUsage();
+    res.setHeader("Cache-Control", "no-store");
+    res.json({
+        timestamp_ms: Date.now(),
+        uptime_s: Number(process.uptime().toFixed(2)),
+        cpu_user_us: cpu.user,
+        cpu_system_us: cpu.system,
+        cpu_total_us: cpu.user + cpu.system,
+        rss_bytes: mem.rss,
+        heap_used_bytes: mem.heapUsed,
+        heap_total_bytes: mem.heapTotal,
+        effective_ram_bytes: CONTAINER_LIMITS.effectiveRamBytes,
+        host_ram_bytes: CONTAINER_LIMITS.hostRamBytes,
+        effective_cpu_cores: CONTAINER_LIMITS.effectiveCpuCores,
+        host_cpu_cores: CONTAINER_LIMITS.hostCpuCores
+    });
+});
 
 router.post("/k6-seed", soloAdmin, async (req, res) => {
     const studentId = String(req.body?.student_id || "9999999999").trim();
