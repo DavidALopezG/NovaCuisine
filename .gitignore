@@ -5,4 +5,7 @@ script base de datos
 
 node_modules/
 
-.env.example    
+.env.example
+
+# Imágenes subidas en pruebas locales del Portal Web (la carpeta se crea sola al iniciar)
+uploads/portal/

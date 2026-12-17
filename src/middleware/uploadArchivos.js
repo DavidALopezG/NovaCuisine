@@ -62,4 +62,11 @@ const uploadComprobante = multer({
     fileFilter: FILTRO_COMPROBANTE
 });
 
-module.exports = { uploadFotoEstudiante, uploadComprobante, BASE_UPLOADS_DIR };
+// Imágenes públicas del Portal Web (portada, noticias, galería institucional)
+const uploadImagenPortal = multer({
+    storage: crearStorage("portal"),
+    limits: { fileSize: 5 * 1024 * 1024 }, // 5 MB
+    fileFilter: FILTRO_IMAGEN
+});
+
+module.exports = { uploadFotoEstudiante, uploadComprobante, uploadImagenPortal, BASE_UPLOADS_DIR };

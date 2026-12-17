@@ -59,6 +59,17 @@ app.use("/uploads/estudiantes", express.static(path.join(__dirname, "..", "uploa
   }
 }));
 
+// Imágenes públicas del Portal Web (landing institucional y noticias administrables)
+app.use("/uploads/portal", express.static(path.join(__dirname, "..", "uploads", "portal"), {
+  setHeaders: (res) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader(
+      "Content-Security-Policy",
+      "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox"
+    );
+  }
+}));
+
 app.use("/uploads/comprobantes", (req, res) => {
   res.status(403).json({
     error: "Acceso directo denegado. Consulta el comprobante mediante /api/cobros/obligaciones/:id/comprobante con autenticación."
@@ -77,6 +88,7 @@ app.use("/api/horarios", require("./routes/horariosRoutes"));
 app.use("/api/titulaciones", require("./routes/titulacionesRoutes"));
 app.use("/api/reportes", require("./routes/reportesRoutes"));
 app.use("/api/parametros", require("./routes/parametrosRoutes"));
+app.use("/api/portal", require("./routes/portalRoutes"));
 
 app.get("/api/health", async (req, res) => {
   try {
@@ -146,7 +158,8 @@ const correrMigracionInicial = async () => {
 
   const archivos = [
     "migracion_controles_2026-10-20.sql",
-    "migracion_auditoria_2026-11-27.sql"
+    "migracion_auditoria_2026-11-27.sql",
+    "migracion_portal_web_2026-12.sql"
   ];
   for (const archivo of archivos) {
     try {
